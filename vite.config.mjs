@@ -42,6 +42,7 @@ export default defineConfig({
         privacy: 'src/pages/Privacy/main.jsx',
         profile: 'src/pages/Profile/main.jsx',
         history: 'src/pages/History/main.jsx',
+        services: 'src/pages/Services/main.jsx',
       },
       output: {
         entryFileNames: '[name].js',              // → www/js/react/about.js, contact.js

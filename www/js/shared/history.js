@@ -34,12 +34,6 @@ const historyState = {
     streamToken: 0
 };
 
-const historyList = document.getElementById('history-list');
-const totalTripsEl = document.getElementById('history-total-trips');
-const totalFareEl = document.getElementById('history-total-fare');
-const totalDistanceEl = document.getElementById('history-total-distance');
-const moneyLabelEl = document.getElementById('history-money-label');
-const summaryGrid = document.getElementById('history-summary-grid');
 const detailModal = document.getElementById('history-detail-modal');
 const detailContent = document.getElementById('history-detail-content');
 
@@ -49,6 +43,18 @@ function publishHistoryStatus(detail) {
 
 function publishHistoryPagination(detail) {
     window.dispatchEvent(new CustomEvent('liphtup:history-pagination', { detail }));
+}
+
+function publishHistoryTrips(detail) {
+    window.dispatchEvent(new CustomEvent('liphtup:history-trips', { detail }));
+}
+
+function publishHistoryDetail(detail) {
+    window.dispatchEvent(new CustomEvent('liphtup:history-detail', { detail }));
+}
+
+function publishHistorySummary(detail) {
+    window.dispatchEvent(new CustomEvent('liphtup:history-summary', { detail }));
 }
 
 function escapeHtml(value) {
@@ -333,17 +339,22 @@ function getVisibleTrips() {
 }
 
 function renderSummary(trips) {
-    summaryGrid.classList.toggle('d-none', !isDriverAccount());
-    if (!isDriverAccount()) return;
+    if (!isDriverAccount()) {
+        publishHistorySummary({ visible: false });
+        return;
+    }
 
     const completedTrips = trips.filter((trip) => trip.final_status === "completed" || trip.trip_status === "completed");
     const totalFare = completedTrips.reduce((sum, trip) => sum + Number(trip.fare_amount || 0), 0);
     const totalDistance = completedTrips.reduce((sum, trip) => sum + Number(trip.distance_km || 0), 0);
 
-    totalTripsEl.innerText = String(completedTrips.length);
-    totalFareEl.innerText = formatMoney(totalFare);
-    totalDistanceEl.innerText = totalDistance > 0 ? `${totalDistance.toFixed(1)} km` : "0 km";
-    moneyLabelEl.innerText = t('history.total_fare', 'Total Fare');
+    publishHistorySummary({
+        visible: true,
+        totalTrips: completedTrips.length,
+        totalFare: formatMoney(totalFare),
+        totalDistance: totalDistance > 0 ? `${totalDistance.toFixed(1)} km` : "0 km",
+        fareLabel: t('history.total_fare', 'Total Fare')
+    });
 }
 
 function renderEmptyState() {
@@ -352,6 +363,7 @@ function renderEmptyState() {
     const actionLabel = isDriverAccount() ? t('common.go_home', 'Go Home') : t('common.book_a_ride', 'Book a Ride');
     const actionLink = isDriverAccount() ? "/driver.html" : "/index.html";
     publishHistoryPagination({ hasMore: false, remaining: 0 });
+    publishHistoryTrips({ trips: [] });
 
     publishHistoryStatus({
         listState: 'empty',
@@ -362,14 +374,6 @@ function renderEmptyState() {
         emptyActionLink: actionLink
     });
 
-    historyList.innerHTML = `
-        <div class="history-empty-card">
-            <div class="history-empty-icon">◷</div>
-            <h3>${t('history.no_history_for', 'No ride history for')} ${escapeHtml(filterText)}</h3>
-            <p>${t('history.empty_history_desc', 'Your verified, completed, and cancelled trips will appear here.')}</p>
-            <button class="gy-btn gy-btn-primary" type="button" onclick="window.location.href='${actionLink}'">${escapeHtml(actionLabel)}</button>
-        </div>
-    `;
 }
 
 function renderTripCard(trip) {
@@ -443,6 +447,27 @@ function renderTripCard(trip) {
     `;
 }
 
+function getTripCardModel(trip) {
+    const participantName = getParticipantName(trip);
+    const statusLabel = getTripStatusLabel(trip);
+    const cancelled = trip.final_status === "cancelled" || String(trip.trip_status || "").startsWith("cancelled");
+
+    return {
+        id: trip.id,
+        participantName,
+        initials: getInitials(participantName),
+        statusLabel,
+        statusClass: getStatusPillClass(statusLabel),
+        formattedTime: formatCardTimestamp(getTripDisplayTimestamp(trip)),
+        pickupAddress: getHistoryLocation(trip, "pickup"),
+        dropAddress: getHistoryLocation(trip, "drop"),
+        vehicleType: (trip.service_name || trip.vehicle_type || "AUTO").toUpperCase(),
+        fareFormatted: formatMoney(cancelled ? 0 : trip.fare_amount),
+        distance: formatDistance(trip.distance_km),
+        duration: formatDuration(trip.duration_minutes)
+    };
+}
+
 function renderTrips() {
     const allFilteredTrips = getVisibleTrips();
     renderSummary(allFilteredTrips);
@@ -458,38 +483,33 @@ function renderTrips() {
     const hasMore = allFilteredTrips.length > historyState.visibleCount;
     publishHistoryPagination({ hasMore, remaining: Math.max(0, allFilteredTrips.length - historyState.visibleCount) });
 
-    let html = paginatedTrips.map(renderTripCard).join("");
-
-    if (hasMore) {
-        html += `
-            <div class="load-more-container">
-                <button type="button" id="load-more-history-btn" class="load-more-btn">
-                    <span>${escapeHtml(t('history.load_more', 'Load More'))} (${allFilteredTrips.length - historyState.visibleCount} ${escapeHtml(t('history.remaining', 'remaining'))})</span>
-                    <span class="chevron-down">&darr;</span>
-                </button>
-            </div>
-        `;
-    }
-
-    historyList.innerHTML = html;
-
-    document.querySelectorAll('.history-detail-btn').forEach((button) => {
-        button.addEventListener('click', () => {
-            const trip = historyState.trips.find((item) => item.id === button.dataset.tripId);
-            if (trip) openTripDetail(trip);
-        });
-    });
-
-    document.getElementById('load-more-history-btn')?.addEventListener('click', () => {
-        historyState.visibleCount += 15;
-        renderTrips();
-    });
+    publishHistoryTrips({ trips: paginatedTrips.map(getTripCardModel) });
 }
 
 function openTripDetail(trip) {
     const role = getTripRole();
     const statusLabel = getTripStatusLabel(trip);
     const vehicleDetails = trip.vehicle_details || `${trip.vehicle_model || t('history.vehicle_label', 'Vehicle')} • ${trip.vehicle_number || t('history.number_not_recorded', 'Number not recorded')}`;
+
+    publishHistoryDetail({ open: true, rideId: trip.ride_id || trip.id, rows: [
+        [t('history.ride_id', 'Ride ID'), trip.ride_id || trip.id],
+        [t('history.final_status', 'Final Status'), statusLabel],
+        [t('history.verification_date', 'Verification Date & Time'), formatDate(trip.verifiedAt)],
+        [t('history.completion_date', 'Completion Date & Time'), formatDate(trip.completedAt)],
+        [t('history.cancellation_date', 'Cancellation Date & Time'), formatDate(trip.cancelledAt)],
+        [t('history.payment_label', 'Payment'), trip.payment_status || 'pending'],
+        [t('history.your_role', 'Your Role'), role === 'driver' ? t('history.driver_label', 'Driver') : t('history.passenger', 'Passenger')],
+        [t('history.passenger', 'Passenger'), trip.passenger_name || t('history.passenger', 'Passenger')],
+        [t('history.driver_label', 'Driver'), trip.driver_name || t('history.driver_label', 'Driver')],
+        [t('history.vehicle_label', 'Vehicle'), vehicleDetails],
+        [t('history.service_label', 'Service'), trip.service_name || (trip.vehicle_type === 'auto' ? t('services.auto', 'Auto') : t('services.bike', 'Bike / Scooty'))],
+        [t('history.pickup_label', 'Pickup'), getHistoryLocation(trip, 'pickup')],
+        [t('history.drop_label', 'Drop'), getHistoryLocation(trip, 'drop')],
+        [t('history.total_distance', 'Distance'), formatDistance(trip.distance_km)],
+        [t('history.duration', 'Duration'), formatDuration(trip.duration_minutes)],
+        [t('history.fare_label', 'Fare'), formatMoney(trip.fare_amount), true]
+    ] });
+    return;
 
     detailContent.innerHTML = `
         <div class="history-detail-row"><span>${escapeHtml(t('history.ride_id', 'Ride ID'))}</span><strong>${escapeHtml(trip.ride_id || trip.id)}</strong></div>
@@ -537,7 +557,6 @@ async function reportRideIssue(rideId) {
 
 function setLoadingState() {
     publishHistoryStatus({ listState: 'loading', loadingText: t('history.loading_history', 'Loading ride history...') });
-    historyList.innerHTML = '';
 }
 
 function setErrorState(error) {
@@ -547,7 +566,6 @@ function setErrorState(error) {
         errorTitle: t('history.error_title', 'Could not load history'),
         errorDescription: t('history.error_desc', 'Please check your internet connection and Firestore rules, then try again.')
     });
-    historyList.innerHTML = '';
 }
 
 async function refreshHistory() {
@@ -558,6 +576,15 @@ async function refreshHistory() {
 function loadMoreHistory() {
     historyState.visibleCount += 15;
     renderTrips();
+}
+
+function openTripById(tripId) {
+    const trip = historyState.trips.find((item) => item.id === tripId);
+    if (trip) openTripDetail(trip);
+}
+
+function closeTripDetail() {
+    publishHistoryDetail({ open: false });
 }
 
 function setHistoryFilter(filter) {
@@ -579,18 +606,6 @@ function bindFilters() {
     });
 }
 
-const refreshBtn = document.getElementById('history-refresh-btn');
-if (refreshBtn) {
-    refreshBtn.addEventListener('click', refreshHistory);
-}
-
-const detailCloseBtn = document.getElementById('history-detail-close-btn') || document.querySelector('#history-detail-modal .modal-close-btn');
-if (detailCloseBtn) {
-    detailCloseBtn.addEventListener('click', () => {
-        if (detailModal) detailModal.classList.add('d-none');
-    });
-}
-
 async function bootstrapHistory() {
     publishHistoryStatus({ status: 'loading', showGuest: false, context: t('history.subtitle', 'Trip by you as passenger') });
     const user = await waitForAuth();
@@ -607,14 +622,6 @@ async function bootstrapHistory() {
             guestTitle: t('history.not_logged_in', 'You are not logged in'),
             guestDescription: t('history.please_login', 'Please login to view your ride history.')
         });
-        historyList.innerHTML = `
-            <div class="history-empty-card">
-                <div class="history-empty-icon">○</div>
-                <h3>${escapeHtml(t('history.not_logged_in', 'You are not logged in'))}</h3>
-                <p>${escapeHtml(t('history.please_login', 'Please login to view your ride history.'))}</p>
-                <button class="gy-btn gy-btn-primary" type="button" onclick="window.location.href='/login.html'">${escapeHtml(t('common.go_to_login', 'Go to Login'))}</button>
-            </div>
-        `;
         renderSummary([]);
         hideInitialLoader();
         return;
@@ -665,6 +672,9 @@ window.LiphtUpHistoryController = {
     refresh: refreshHistory,
     setFilter: setHistoryFilter,
     loadMore: loadMoreHistory,
+    openTrip: openTripById,
+    closeTrip: closeTripDetail,
+    reportIssue: reportRideIssue,
     stop: stopHistoryRealtime
 };
 
