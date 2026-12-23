@@ -1214,15 +1214,29 @@ function setupInteractiveCards() {
         });
     });
 
-    // Vehicle Cards
+    // Vehicle Cards (Auto is default)
     const vehicleCards = document.querySelectorAll('.wizard-vehicle-card');
     vehicleCards.forEach(card => {
         card.addEventListener('click', () => {
-            vehicleCards.forEach(c => c.classList.remove('active'));
+            vehicleCards.forEach(c => {
+                c.classList.remove('active');
+                c.setAttribute('aria-pressed', 'false');
+            });
             card.classList.add('active');
-            const val = card.getAttribute('data-vehicle') || "bike";
+            card.setAttribute('aria-pressed', 'true');
+            const val = card.getAttribute('data-vehicle') || "auto";
             if (driverVehicleType) driverVehicleType.value = val;
+            if (driverVehicleModel) {
+                driverVehicleModel.placeholder = val === "auto"
+                    ? "e.g. Bajaj RE or Piaggio Ape"
+                    : "e.g. Hero Splendor or Honda Activa";
+            }
         });
+    });
+
+    // Prevent clicking Terms / Privacy links from toggling the agreement checkbox
+    document.querySelectorAll('.wizard-agreement-row a').forEach(link => {
+        link.addEventListener('click', (e) => e.stopPropagation());
     });
 }
 
@@ -1399,7 +1413,7 @@ async function handlePhase5Submit() {
     const email = (regEmailInput.value || "").trim().toLowerCase();
     const gender = regGenderInput?.value || "Male";
     const password = regPasswordInput.value;
-    const vehicleType = driverVehicleType.value || "bike";
+    const vehicleType = driverVehicleType.value || "auto";
     const vehicleNumber = driverVehicleNumber.value.trim().toUpperCase();
     const vehicleModel = driverVehicleModel.value.trim();
     const drivingLicenseNumber = driverLicenseNumber.value.trim().toUpperCase();

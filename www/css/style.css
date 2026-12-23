@@ -3103,6 +3103,21 @@ select.gy-input:focus {
     cursor: pointer;
 }
 
+.wizard-phase input::placeholder {
+    text-transform: none;
+}
+
+.wizard-agreement-row a {
+    color: #15803D;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.wizard-agreement-row a:hover {
+    color: #166534;
+}
+
 /* Inline Validation / Error Message */
 .wizard-inline-error {
     background: #FEF2F2;
