@@ -11,7 +11,8 @@ firebase.initializeApp({
 });
 
 const messaging = firebase.messaging();
-const CACHE_VERSION = "liphtup-v2.8.0-unified-auth";
+const CACHE_VERSION = "liphtup-v2.8.1-unified-auth";
+const ROLE_CACHE_NAME = "liphtup-user-role-cache";
 const BASE_URL = new URL("./", self.location.href);
 const OFFLINE_URL = new URL("/offline.html", BASE_URL).href;
 const APP_SHELL = [

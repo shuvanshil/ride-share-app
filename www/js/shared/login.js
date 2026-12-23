@@ -396,6 +396,7 @@ function initMsg91Sdk(config) {
             widgetId: config.widgetId,
             tokenAuth: config.tokenAuth,
             exposeMethods: true,
+            captchaRenderId: "msg91-captcha-container",
             success: (data) => console.log("MSG91 success event:", data),
             failure: (error) => console.warn("MSG91 failure event:", error)
         };
@@ -801,12 +802,22 @@ async function sendOTP(purposeOverride = null) {
                 throw new Error("OTP service is initializing. Please try again in a moment.");
             }
 
-            // Dispatch via MSG91
+            // Dispatch via MSG91 (with timeout so captcha/network stalls surface clearly)
             const identifier = toMsg91Identifier(formatted);
             await new Promise((resolve, reject) => {
+                let settled = false;
+                const timer = setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    reject(new Error("OTP request timed out. If a verification challenge appeared above, please complete it and tap Resend OTP."));
+                }, 15000);
                 window.sendOtp(
                     identifier,
                     async (data) => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        console.log("MSG91 sendOtp response:", data);
                         const reqId = typeof data === 'object' && data !== null
                             ? String(data.message || data.reqId || data.data?.reqId || "")
                             : String(data || "");
@@ -830,7 +841,13 @@ async function sendOTP(purposeOverride = null) {
                         }
                         resolve(data);
                     },
-                    (err) => reject(new Error(typeof err === 'object' ? err.message || JSON.stringify(err) : String(err)))
+                    (err) => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        console.error("MSG91 sendOtp error:", err);
+                        reject(new Error(typeof err === 'object' ? err.message || JSON.stringify(err) : String(err)));
+                    }
                 );
             });
         } else {
