@@ -14,8 +14,18 @@ from ..config import require_env
 from ..errors import ApiError
 
 MSG91_VERIFY_ACCESS_TOKEN_URL = "https://control.msg91.com/api/v5/widget/verifyAccessToken"
-_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+_TIMEOUT = httpx.Timeout(6.0, connect=3.0)
+_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+_http_client: httpx.AsyncClient | None = None
 logger = logging.getLogger(__name__)
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Reuse a persistent keep-alive client to avoid repeated TLS handshakes."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=_TIMEOUT, limits=_LIMITS)
+    return _http_client
 
 _NON_DIGIT_RE = re.compile(r"\D")
 _PHONE_RE = re.compile(r"^[6-9]\d{9}$")
@@ -92,12 +102,12 @@ async def verify_msg91_access_token(access_token: str) -> dict[str, Any]:
     }
 
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            response = await client.post(
-                MSG91_VERIFY_ACCESS_TOKEN_URL,
-                headers=headers,
-                json=body,
-            )
+        client = _get_http_client()
+        response = await client.post(
+            MSG91_VERIFY_ACCESS_TOKEN_URL,
+            headers=headers,
+            json=body,
+        )
     except Exception as exc:
         logger.error("MSG91 verifyAccessToken network error: %s", exc)
         raise ApiError("Could not connect to MSG91 verification service.", 502)
