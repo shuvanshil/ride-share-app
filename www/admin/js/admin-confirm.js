@@ -41,7 +41,22 @@ export function showTablerConfirm(messageOrOptions, options = {}) {
         if (titleEl) titleEl.textContent = title;
         if (textEl) {
             if (/<[a-z][\s\S]*>/i.test(message)) {
-                textEl.innerHTML = message;
+                const tpl = document.createElement("template");
+                tpl.innerHTML = message;
+                const allowedTags = new Set(["B", "STRONG", "I", "EM", "BR", "SMALL", "CODE", "SPAN", "P", "DIV", "UL", "LI"]);
+                tpl.content.querySelectorAll("*").forEach((el) => {
+                    if (!allowedTags.has(el.tagName)) {
+                        el.replaceWith(document.createTextNode(el.outerHTML));
+                        return;
+                    }
+                    Array.from(el.attributes).forEach((attr) => {
+                        if (attr.name.toLowerCase() !== "class") {
+                            el.removeAttribute(attr.name);
+                        }
+                    });
+                });
+                textEl.innerHTML = "";
+                textEl.appendChild(tpl.content);
             } else {
                 textEl.textContent = message;
             }

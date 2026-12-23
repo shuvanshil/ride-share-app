@@ -4,6 +4,7 @@ import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/
 import { showAlert, showConfirm } from './dialog.js';
 import { hideInitialLoader } from './loading.js';
 import { unregisterDevicePushToken } from '../platform/notifications.js';
+import { stopDriverTracking } from '../platform/geolocation.js';
 import { t } from './i18n.js';
 import { forgetRememberedAccount } from './remembered-accounts.js';
 
@@ -639,7 +640,12 @@ async function logoutCurrentUser() {
                 }).catch(() => {});
             }
         }
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
+        try { stopDriverTracking(); } catch (_) {}
+        try {
+            if (window.LiphtUpNative && typeof window.LiphtUpNative.setUserRole === 'function') window.LiphtUpNative.setUserRole('');
+            if (window.LiphtUpNativeStatus && typeof window.LiphtUpNativeStatus.setUserRole === 'function') window.LiphtUpNativeStatus.setUserRole('');
+        } catch (_) {}
         await unregisterDevicePushToken().catch(() => {});
         await signOut(auth);
     } catch (err) {
@@ -686,7 +692,7 @@ async function deleteAccount(event) {
             throw new Error(data.error || t('profile.delete_failed', "Could not delete your account. Please try again."));
         }
 
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
         if (currentProfile?.role) {
             forgetRememberedAccount(currentProfile.role);
         }
@@ -1055,7 +1061,7 @@ async function loadWalletData() {
     } catch (error) {
         console.error('Wallet load error:', error);
         if (listEl) {
-            listEl.innerHTML = `<div class="wallet-empty-state"><p class="text-danger small">${error.message || t('common.error_occurred')}</p></div>`;
+            listEl.innerHTML = `<div class="wallet-empty-state"><p class="text-danger small">${escapeHtmlText(error.message || t('common.error_occurred'))}</p></div>`;
         }
     }
 }
@@ -1119,16 +1125,16 @@ async function loadWalletTransactions(isLoadMore = false) {
                     </div>
                     <div class="wallet-tx-details">
                         <div class="d-flex justify-content-between align-items-center mb-1">
-                            <strong class="wallet-tx-desc">${tx.description || t('wallet.title')}</strong>
+                            <strong class="wallet-tx-desc">${escapeHtmlText(tx.description || t('wallet.title'))}</strong>
                             <strong class="wallet-tx-amt ${amtClass}">${sign}₹${(tx.amount ?? 0).toLocaleString('en-IN')}</strong>
                         </div>
                         <div class="d-flex justify-content-between align-items-center">
-                            <span class="wallet-tx-date">${dateStr}</span>
-                            <span class="badge ${statusBadgeClass} rounded-pill px-2 py-1 small" style="font-size:10px;">${statusLabel}</span>
+                            <span class="wallet-tx-date">${escapeHtmlText(dateStr)}</span>
+                            <span class="badge ${statusBadgeClass} rounded-pill px-2 py-1 small" style="font-size:10px;">${escapeHtmlText(statusLabel)}</span>
                         </div>
                         ${tx.tags && tx.tags.length ? `
                             <div class="wallet-tx-tags mt-1">
-                                ${tx.tags.map(tag => `<span class="badge bg-success-subtle text-success me-1" style="font-size:9px;">${tag}</span>`).join('')}
+                                ${tx.tags.map(tag => `<span class="badge bg-success-subtle text-success me-1" style="font-size:9px;">${escapeHtmlText(tag)}</span>`).join('')}
                             </div>
                         ` : ''}
                     </div>

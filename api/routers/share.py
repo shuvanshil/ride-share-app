@@ -380,7 +380,7 @@ def accept_share_offer(
             availability=new_avail,
             vehicle_type="auto",
             seats_free=seats_left,
-            route=cand_stops,
+            route=full_stops,
         )
         p_id = str(ride.get("passenger_id") or ride.get("passengerId") or "")
         if p_id:
@@ -543,11 +543,23 @@ def decline_share_offer(
     try:
         from ..dispatch.pools import DispatchPoolManager
         p_id = str(ride.get("passenger_id") or ride.get("passengerId") or "")
-        open_trips = _open_share_trip_driver_ids(db, uid)
-        seats_free = 0
-        if open_trips:
-            p_trip = db.collection("shareTrips").document(open_trips[0]).get()
-            t_data = p_trip.to_dict() or {} if p_trip.exists else {}
+        open_trip_docs = []
+        try:
+            open_trip_docs = list(
+                db.collection("shareTrips")
+                .where("driverId", "==", uid)
+                .where("status", "in", ["active", "to_pickup"])
+                .limit(1)
+                .stream()
+            )
+        except Exception:
+            for d_snap in db.collection("shareTrips").where("driverId", "==", uid).stream():
+                if (d_snap.to_dict() or {}).get("status") in {"active", "to_pickup"}:
+                    open_trip_docs.append(d_snap)
+                    break
+        seats_free = SHARE_MAX_SEATS
+        if open_trip_docs:
+            t_data = open_trip_docs[0].to_dict() or {}
             seats_used = int(t_data.get("seatsUsed") or 1)
             seats_free = max(0, SHARE_MAX_SEATS - seats_used)
         profile = db.collection("users").document(uid).get().to_dict() or {}
@@ -947,6 +959,16 @@ def get_share_trip(
         raise ApiError("Trip not found.", 404)
 
     trip_data = trip_snap.to_dict() or {}
+    is_admin = bool(user.get("admin") or user.get("role") == "admin")
+    is_driver = (str(trip_data.get("driverId") or trip_data.get("driver_id") or "").strip() == uid)
+    known_passenger_ids = {
+        str(p).strip()
+        for p in (trip_data.get("passenger_ids") or []) + (trip_data.get("passengerIds") or [])
+        if str(p).strip()
+    }
+    if not is_admin and not is_driver and known_passenger_ids and uid not in known_passenger_ids:
+        raise ApiError("You are not authorized to view this shared trip.", 403)
+
     if trip_data.get("status") in {"active", "to_pickup"}:
         if finalize_trip_if_done(clean_trip_id, db):
             trip_snap = trip_ref.get()
@@ -955,5 +977,19 @@ def get_share_trip(
     sanitized = dict(trip_data)
     for field in ["passenger_phone", "passenger_name", "passenger_email", "coPassengers"]:
         sanitized.pop(field, None)
+
+    if not is_admin and not is_driver:
+        for list_field in ("stopOrder", "stops"):
+            if isinstance(sanitized.get(list_field), list):
+                redacted_stops = []
+                for stop in sanitized[list_field]:
+                    if isinstance(stop, dict):
+                        s_copy = dict(stop)
+                        for pii_key in ("passengerName", "passenger_name", "passengerPhone", "passenger_phone", "passengerId", "passenger_id"):
+                            s_copy.pop(pii_key, None)
+                        redacted_stops.append(s_copy)
+                    else:
+                        redacted_stops.append(stop)
+                sanitized[list_field] = redacted_stops
 
     return {"ok": True, "trip": sanitized}

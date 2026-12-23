@@ -1431,14 +1431,14 @@ def check_driver_available_for_pickup(
 
     # 1. First check DAP (Dispatch Available Pool)
     try:
-        from ..dispatch.config import COLLECTION_DAP, DRIVER_HEARTBEAT_TTL_SECONDS
+        from ..dispatch.config import COLLECTION_DAP, DRIVER_STALE_TIMEOUT_SEC
         stream = db.collection(COLLECTION_DAP).where("state", "in", ["IDLE", "SHARE_OPEN"]).stream()
         for doc in stream:
             if doc.id in excluded:
                 continue
             d_val = doc.to_dict() or {}
             last_seen = _timestamp_seconds(d_val.get("last_seen_at") or d_val.get("updated_at"))
-            if last_seen is not None and (now_ts - last_seen) > max(DRIVER_HEARTBEAT_TTL_SECONDS, 180):
+            if last_seen is not None and (now_ts - last_seen) > max(DRIVER_STALE_TIMEOUT_SEC, 180):
                 continue
             d_veh = str(d_val.get("vehicle_type") or "auto").strip().lower()
             if req_veh != "any" and req_veh != d_veh and req_veh != "share":
@@ -1462,7 +1462,8 @@ def check_driver_available_for_pickup(
             dp_val = dp_doc.to_dict() or {}
             if dp_val.get("isConnected") is False or dp_val.get("desiredAvailability") == "offline":
                 continue
-            if not _driver_recently_connected(dp_val):
+            dp_last_seen = _timestamp_seconds(dp_val.get("lastLocationAt") or dp_val.get("lastSeenAt") or dp_val.get("updatedAt"))
+            if dp_last_seen is not None and (now_ts - dp_last_seen) > DRIVER_LOCATION_VISIBLE_SECONDS:
                 continue
             dp_loc = dp_val.get("driverLocation") or {}
             dp_lat = dp_loc.get("lat")
@@ -1582,7 +1583,7 @@ def check_and_notify_pending_passengers(
                         notif_type="pending_driver_available",
                         title=title,
                         body=body,
-                        data_payload={
+                        data={
                             "requestId": doc.id,
                             "type": "pending_driver_available",
                             "driverId": driver_uid,
@@ -1871,6 +1872,10 @@ def cancel_pending_request(
         doc_snap = doc_ref.get()
         if doc_snap.exists:
             doc_data = doc_snap.to_dict() or {}
+            req_owner = str(doc_data.get("passengerId") or doc_data.get("passenger_id") or "").strip()
+            is_admin = bool(user.get("admin") or user.get("role") == "admin")
+            if req_owner and uid and req_owner != uid and not is_admin:
+                raise ApiError("You can only cancel your own pending request.", 403)
             doc_ref.update({
                 "status": "cancelled",
                 "cancelReason": (body.reason or "cancelled_by_user")[:100],
@@ -2344,6 +2349,19 @@ def transition_driver_ride(
                     tx.set(share_ref, share_tx_updates, merge=True)
 
         transition_transaction(transaction)
+        if action in {"complete", "cancel", "skip"}:
+            try:
+                from ..core.wallet_service import reconcile_ride_subsidies_on_terminal
+                term_fare_val = float(result.get("fare") or 0) if action in {"complete", "cancel"} else 0.0
+                term_fare_paise = int(round(term_fare_val * 100)) if action != "skip" else 0
+                reconcile_ride_subsidies_on_terminal(
+                    db=db,
+                    ride_id=clean_ride_id,
+                    final_fare_paise=term_fare_paise,
+                    terminal_status=str(result.get("status") or action),
+                )
+            except Exception as rec_err:
+                logger.warning("Failed to reconcile ride subsidies on terminal transition %s: %s", clean_ride_id, rec_err)
         if action == "arrive":
             p_id = str(result.get("passenger_id") or result.get("passengerId") or "")
             d_name = str(profile.get("name") or "Driver")
@@ -3771,6 +3789,17 @@ def cancel_passenger_ride(
                 return {"ok": True, "rideId": clean_ride_id, "status": tx_updates.get("status")}
 
             updates = tx_updates
+            try:
+                from ..core.wallet_service import reconcile_ride_subsidies_on_terminal
+                cancel_final_fare = float(updates.get("fare") or 0) if (onboard and fare_adj) else 0.0
+                reconcile_ride_subsidies_on_terminal(
+                    db=db,
+                    ride_id=clean_ride_id,
+                    final_fare_paise=int(round(cancel_final_fare * 100)),
+                    terminal_status="cancelled_by_passenger",
+                )
+            except Exception as rec_err:
+                logger.warning("Failed to reconcile ride subsidies on passenger cancel %s: %s", clean_ride_id, rec_err)
 
             if not keep_pending:
                 pending_id = ride.get("pendingRequestId") or ride.get("pending_request_id")

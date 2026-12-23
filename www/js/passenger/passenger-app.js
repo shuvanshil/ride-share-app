@@ -542,11 +542,11 @@ function renderPassengerDriverCard(ride) {
         insertPassengerLifecycleCard(driverCard, document.getElementById('passenger-verification-pin-box') || document.getElementById('request-ride-btn'));
     }
 
-    const driverName = ride.driver_name || "Assigned Driver";
-    const vehicleModel = ride.vehicle_model || "Vehicle";
-    const vehicleNumber = ride.vehicle_number || "Number pending";
-    const driverPhone = ride.driver_phone || "";
-    const serviceLabel = ride.service_name || (ride.vehicle_type === "auto" ? "Auto" : "Bike / Scooty");
+    const driverName = escapeHtml(ride.driver_name || "Assigned Driver");
+    const vehicleModel = escapeHtml(ride.vehicle_model || "Vehicle");
+    const vehicleNumber = escapeHtml(ride.vehicle_number || "Number pending");
+    const driverPhone = String(ride.driver_phone || "").replace(/[^0-9+]/g, "");
+    const serviceLabel = escapeHtml(ride.service_name || (ride.vehicle_type === "auto" ? "Auto" : "Bike / Scooty"));
 
     driverCard.innerHTML = `
         <div class="d-flex justify-content-between align-items-start gap-3">
@@ -712,12 +712,12 @@ function showTripProgressPanel(ride) {
         statusSubtext.innerText = panel.classList.contains('is-expanded') ? "Tap to hide details" : subStatus;
     }
 
-    const driverName = ride.driver_name || "Assigned Driver";
-    const vehicleModel = ride.vehicle_model || "Vehicle";
-    const vehicleNumber = ride.vehicle_number || "Number pending";
-    const driverPhone = ride.driver_phone || "";
-    const vehicleType = ride.vehicle_type || "auto";
-    const serviceLabel = ride.service_name || (vehicleType === "auto" ? "Auto" : "Bike / Scooty");
+    const driverName = escapeHtml(ride.driver_name || "Assigned Driver");
+    const vehicleModel = escapeHtml(ride.vehicle_model || "Vehicle");
+    const vehicleNumber = escapeHtml(ride.vehicle_number || "Number pending");
+    const driverPhone = String(ride.driver_phone || "").replace(/[^0-9+]/g, "");
+    const vehicleType = ride.vehicle_type === "bike" ? "bike" : "auto";
+    const serviceLabel = escapeHtml(ride.service_name || (vehicleType === "auto" ? "Auto" : "Bike / Scooty"));
     const driverPhoto = ride.driver_profile_photo || "";
 
     const driverBox = document.getElementById('trip-progress-driver');

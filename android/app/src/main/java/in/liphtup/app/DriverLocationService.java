@@ -151,7 +151,7 @@ public class DriverLocationService extends Service implements LocationListener {
                 }
             }
             if (wakeLock != null && !wakeLock.isHeld()) {
-                wakeLock.acquire();
+                wakeLock.acquire(4L * 60L * 60L * 1000L);
                 Log.d(TAG, "Continuous partial WakeLock acquired for driver location tracking.");
             }
         } catch (Exception e) {
@@ -386,6 +386,9 @@ public class DriverLocationService extends Service implements LocationListener {
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to start foreground service with notification: " + e.getMessage(), e);
+            // Android 14+ crashes the app (ForegroundServiceDidNotStartInTimeException) if a
+            // started foreground service never calls startForeground(); stop instead.
+            stopSelf();
         }
     }
 

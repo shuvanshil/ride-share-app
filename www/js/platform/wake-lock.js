@@ -4,6 +4,7 @@
  */
 
 let wakeLockSentinel = null;
+let shouldHoldWakeLock = false;
 const isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 
 /**
@@ -36,6 +37,7 @@ export async function acquireWakeLock() {
     }
 
     try {
+        shouldHoldWakeLock = true;
         if (wakeLockSentinel) return true;
         wakeLockSentinel = await navigator.wakeLock.request('screen');
         wakeLockSentinel.addEventListener('release', () => {
@@ -72,6 +74,7 @@ export async function releaseWakeLock() {
     }
 
     // Web Implementation
+    shouldHoldWakeLock = false;
     if (wakeLockSentinel) {
         try {
             await wakeLockSentinel.release();
@@ -89,7 +92,7 @@ export async function releaseWakeLock() {
 if (!isNative) {
     document.addEventListener('visibilitychange', async () => {
         try {
-            if (wakeLockSentinel !== null && document.visibilityState === 'visible') {
+            if (shouldHoldWakeLock && !wakeLockSentinel && document.visibilityState === 'visible') {
                 await acquireWakeLock();
             }
         } catch (e) {

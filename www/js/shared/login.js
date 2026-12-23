@@ -639,7 +639,7 @@ async function handlePhase2Submit() {
 // =============================================================================
 async function clearActiveAdminOrPriorSession() {
     sessionStorage.removeItem("admin_session_active");
-    sessionStorage.removeItem("liphtup_user_profile");
+    sessionStorage.removeItem("liphtup_user_profile"); try { localStorage.removeItem("liphtup_user_profile"); } catch (_) {}
     if (auth.currentUser) {
         try { await signOut(auth); } catch (e) {}
     }

@@ -4504,6 +4504,9 @@ async function completeRideJob(targetRideId) {
         const paymentTitle = document.getElementById('driver-service-payment-title');
         const paymentSubtitle = document.getElementById('driver-service-payment-subtitle');
         if (finalFareEl) finalFareEl.innerText = `₹${Math.round(remainingFare)}`;
+        if (summaryTotalEl) summaryTotalEl.innerText = `₹${Math.round(totalFare)}`;
+        if (summaryPaidEl) summaryPaidEl.innerText = `₹${Math.round(subsidyPaidAmount)}`;
+        if (summaryCollectEl) summaryCollectEl.innerText = `₹${Math.round(remainingFare)}`;
         if (paymentTitle) {
             paymentTitle.innerText = (remainingFare === 0 && (walletPaidAmount > 0 || couponDiscountAmount > 0))
                 ? t('wallet.payment_success', 'Ride Fully Covered')

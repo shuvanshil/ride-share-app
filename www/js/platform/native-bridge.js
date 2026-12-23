@@ -13,8 +13,6 @@
     var Cap = window.Capacitor;
     // Robust detection for Capacitor environment
     var isNative = !!(Cap && typeof Cap.isNativePlatform === 'function' && Cap.isNativePlatform())
-        || window.location.hostname === 'localhost'
-        || window.location.hostname === '127.0.0.1'
         || window.location.protocol === 'capacitor:'
         || navigator.userAgent.includes('Capacitor');
 
@@ -230,10 +228,10 @@
             if (window.isCurrentPage && (window.isCurrentPage('driver.html') || window.isCurrentPage('driver-service.html') || window.isCurrentPage('driver-dashboard.html') || window.isCurrentPage('driver-payments.html'))) {
                 window.LiphtUpNativeStatus.setUserRole('driver');
                 console.log('[native-bridge] auto-set native user_role to driver');
-            } else if (window.isCurrentPage && (window.isCurrentPage('index.html') || window.isCurrentPage('services.html') || window.isCurrentPage('history.html') || window.isCurrentPage('profile.html') || window.isCurrentPage('login.html'))) {
-                window.LiphtUpNativeStatus.setUserRole('passenger');
-                console.log('[native-bridge] auto-set native user_role to passenger');
             }
+            // NOTE: never infer 'passenger' from the URL. Shared pages (profile, history,
+            // login, index cold start) are used by drivers too; the authenticated profile
+            // role is set explicitly by auth/login code.
         }
 
         // --- Push Notification Handlers (Global) ---------------------------------

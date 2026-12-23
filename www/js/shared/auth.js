@@ -177,7 +177,7 @@ function cacheProfile(profile) {
 function clearCachedProfile() {
     window.LIPHTUP_USER_ROLE = "";
     try {
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
         localStorage.removeItem(PROFILE_CACHE_KEY);
     } catch {
         // Ignore storage failures; Firebase sign-out is the important operation.

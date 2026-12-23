@@ -5,12 +5,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from ..core.auth import current_user, SEVEN_DAYS_SECONDS
 from ..core.errors import ApiError
 from ..core.firebase import fb_auth, fb_firestore, get_admin_app
 from ..core.otp import normalize_phone
+from ..core.rate_limit import enforce_rate_limit
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -123,12 +124,14 @@ def activity(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
 
 
 @router.post("/check-phone")
-async def check_phone(body: CheckPhoneBody) -> dict[str, Any]:
+async def check_phone(request: Request, body: CheckPhoneBody) -> dict[str, Any]:
     """Fast check to see if a user with the phone number already exists."""
     raw_phone = (body.phone or "").strip()
     phone = normalize_phone(raw_phone)
     if not phone:
         return {"ok": True, "exists": False, "phone": raw_phone}
+
+    enforce_rate_limit(request, "auth-check-phone", 30, 300)
 
     try:
         app = get_admin_app()
@@ -219,5 +222,5 @@ async def check_phone(body: CheckPhoneBody) -> dict[str, Any]:
             pass
 
         return {"ok": True, "exists": False, "phone": phone}
-    except Exception as e:
-        return {"ok": True, "exists": False, "phone": phone, "warning": str(e)}
+    except Exception:
+        return {"ok": True, "exists": False, "phone": phone}

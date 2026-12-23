@@ -209,7 +209,7 @@ function renderCouponsTable() {
         const allowedIds = coupon.allowedPassengerIds || coupon.restrictedPassengerIds || [];
         const allowedCount = allowedIds.length;
         const restrictionsBadge = allowedCount > 0
-            ? `<span class="badge bg-success-lt text-success" title="${allowedIds.join(', ')}">${allowedCount} User(s) Allowed</span>`
+            ? `<span class="badge bg-success-lt text-success" title="${escapeHtml(allowedIds.join(', '))}">${allowedCount} User(s) Allowed</span>`
             : `<span class="badge bg-light text-muted">All Users</span>`;
 
         return `
@@ -217,11 +217,11 @@ function renderCouponsTable() {
                 <td>
                     <div class="d-flex align-items-center gap-2">
                         <span class="badge ${isDefault ? 'bg-purple-lt text-purple' : 'bg-blue-lt text-blue'} fw-bold px-2 py-1" style="font-size: 13px; letter-spacing: 0.5px;">
-                            ${coupon.code}
+                            ${escapeHtml(coupon.code)}
                         </span>
                         ${isDefault ? '<span class="badge bg-purple text-white" style="font-size:10px;">DEFAULT</span>' : ''}
                     </div>
-                    <small class="text-muted d-block mt-1">${coupon.description || 'Promotional coupon discount'}</small>
+                    <small class="text-muted d-block mt-1">${escapeHtml(coupon.description || 'Promotional coupon discount')}</small>
                 </td>
                 <td>
                     <span class="badge ${isFixed ? 'bg-success-lt' : 'bg-cyan-lt'} fw-bold">
@@ -634,19 +634,19 @@ async function openRedemptionsModal(couponId, code, triggerBtn = null) {
                 const dateStr = r.createdAt ? new Date(r.createdAt).toLocaleString("en-IN") : "N/A";
                 return `
                     <tr>
-                        <td><code>${r.redemptionId}</code></td>
-                        <td><code>${r.passengerId}</code></td>
-                        <td><code>${r.driverId}</code></td>
-                        <td><strong class="text-success">₹${r.calculatedDiscountINR}</strong></td>
-                        <td>₹${r.originalFareINR} &rarr; ₹${r.remainingFareAfterINR}</td>
-                        <td><small class="text-muted">${dateStr}</small></td>
+                        <td><code>${escapeHtml(r.redemptionId)}</code></td>
+                        <td><code>${escapeHtml(r.passengerId)}</code></td>
+                        <td><code>${escapeHtml(r.driverId)}</code></td>
+                        <td><strong class="text-success">₹${escapeHtml(r.calculatedDiscountINR)}</strong></td>
+                        <td>₹${escapeHtml(r.originalFareINR)} &rarr; ₹${escapeHtml(r.remainingFareAfterINR)}</td>
+                        <td><small class="text-muted">${escapeHtml(dateStr)}</small></td>
                     </tr>
                 `;
             }).join("");
         } catch (err) {
             console.error("Redemptions fetch error:", err);
             if (tbody) {
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger">${err.message || 'Failed to load redemptions'}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger">${escapeHtml(err.message || 'Failed to load redemptions')}</td></tr>`;
             }
         }
     }, "Loading...");

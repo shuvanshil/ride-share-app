@@ -158,10 +158,12 @@ export function startDriverTracking({ state = "on_duty", rideId = "", authToken 
         fallbackWatchId = null;
     }
 
-    // Always establish and maintain foreground browser watchPosition.
-    // This ensures normal location fetching, map updates, and live navigation
-    // work smoothly regardless of whether background location or battery
-    // optimization permissions were granted or denied.
+    // Native Android already streams fixes via FusedLocationProvider; avoid a
+    // second concurrent GPS watcher. Browser watchPosition is used on web or
+    // when the native service failed to start.
+    if (nativeStarted) {
+        return null;
+    }
     fallbackWatchId = watchPosition(
         (pos) => {
             if (typeof onLocation === "function") onLocation(pos);

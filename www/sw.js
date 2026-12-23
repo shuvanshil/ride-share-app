@@ -108,7 +108,7 @@ self.addEventListener("activate", (event) => {
     event.waitUntil(
         caches.keys()
             .then((keys) => Promise.all(
-                keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key))
+                keys.filter((key) => key !== CACHE_VERSION && key !== ROLE_CACHE_NAME).map((key) => caches.delete(key))
             ))
             .then(() => self.clients.claim())
     );
@@ -333,7 +333,7 @@ async function showRideNotification(payload = {}) {
 }
 
 messaging.onBackgroundMessage((payload) => {
-    showRideNotification(payload);
+    return showRideNotification(payload);
 });
 
 self.addEventListener("push", (event) => {

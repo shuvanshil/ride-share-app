@@ -250,12 +250,19 @@ function renderReportsTable() {
         return;
     }
 
+    const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
     const rowsHtml = reports
         .map((r) => {
-            const fid = r.failureId || r.id;
-            const isSelected = reportsState.selectedIds.has(fid);
+            const fid = esc(r.failureId || r.id);
+            const isSelected = reportsState.selectedIds.has(r.failureId || r.id);
             const isResolved = (r.status || "").toLowerCase() === "resolved";
-            const occCount = r.occurrenceCount || 1;
+            const occCount = Number(r.occurrenceCount || 1);
 
             return `
             <tr class="${isSelected ? "table-active" : ""}" data-failure-id="${fid}">
@@ -266,19 +273,19 @@ function renderReportsTable() {
                     ${getSeverityBadge(r.severity)}
                 </td>
                 <td>
-                    <div class="fw-bold text-dark text-truncate" style="max-width: 200px;" title="${r.service || ""} -> ${r.operation || ""}">
-                        ${r.service || "--"}&nbsp;<span class="text-secondary">/</span>&nbsp;${r.operation || "--"}
+                    <div class="fw-bold text-dark text-truncate" style="max-width: 200px;" title="${esc(r.service || "")} -> ${esc(r.operation || "")}">
+                        ${esc(r.service || "--")}&nbsp;<span class="text-secondary">/</span>&nbsp;${esc(r.operation || "--")}
                     </div>
                     <div class="small text-secondary font-monospace text-truncate" style="max-width: 200px;">
-                        ${r.endpoint || (r.actorType ? `Actor: ${r.actorType}` : "")}
+                        ${esc(r.endpoint || (r.actorType ? `Actor: ${r.actorType}` : ""))}
                     </div>
                 </td>
                 <td>
-                    <div class="fw-semibold text-danger text-truncate" style="max-width: 300px;" title="${r.errorMessage || r.errorType || ""}">
-                        ${r.errorType || "Error"}: ${r.errorMessage || "--"}
+                    <div class="fw-semibold text-danger text-truncate" style="max-width: 300px;" title="${esc(r.errorMessage || r.errorType || "")}">
+                        ${esc(r.errorType || "Error")}: ${esc(r.errorMessage || "--")}
                     </div>
                     <div class="small text-secondary text-truncate" style="max-width: 300px;">
-                        ${r.recommendedAction || "Inspect logs"}
+                        ${esc(r.recommendedAction || "Inspect logs")}
                     </div>
                 </td>
                 <td>

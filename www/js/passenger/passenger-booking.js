@@ -13,6 +13,8 @@ import { signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth
 import { showAlert, showConfirm } from '../shared/dialog.js';
 import { showSkeleton, setButtonBusy } from '../shared/loading.js';
 import { waitForAuth } from '../shared/auth.js';
+import { unregisterDevicePushToken } from '../platform/notifications.js';
+import { stopDriverTracking } from '../platform/geolocation.js';
 import { t } from '../shared/i18n.js';
 
 const UNCLEAR_LOCATION_LABELS = new Set(["current location", "current", "my location", "pinned pickup", "pinned destination"]);
@@ -299,6 +301,13 @@ function setupSideDrawer(profile) {
                 }
             }
             sessionStorage.clear();
+            try { localStorage.removeItem('liphtup_user_profile'); } catch (_) {}
+            try { stopDriverTracking(); } catch (_) {}
+            try {
+                if (window.LiphtUpNative && typeof window.LiphtUpNative.setUserRole === 'function') window.LiphtUpNative.setUserRole('');
+                if (window.LiphtUpNativeStatus && typeof window.LiphtUpNativeStatus.setUserRole === 'function') window.LiphtUpNativeStatus.setUserRole('');
+            } catch (_) {}
+            await unregisterDevicePushToken().catch(() => {});
             await signOut(auth);
         } catch (err) {
             console.warn("Logout error:", err);

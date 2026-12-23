@@ -447,7 +447,7 @@ function cacheProfile(profile) {
 function clearCachedProfile() {
     activeConsoleUid = null;
     try {
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
     } catch {
         // Ignore storage failures; Firebase sign-out is the important operation.
     }
@@ -637,7 +637,7 @@ function isDriverDutyOnline() {
     return driverDutyOnline === true;
 }
 
-function stopPresenceTracking() {
+function stopPresenceTracking({ keepNative = false } = {}) {
     if (driverPresenceWatchId !== null) {
         navigator.geolocation.clearWatch(driverPresenceWatchId);
         driverPresenceWatchId = null;
@@ -646,8 +646,28 @@ function stopPresenceTracking() {
         driverDailyStatsUnsub();
         driverDailyStatsUnsub = null;
     }
-    stopDriverTracking();
+    if (!keepNative) {
+        stopDriverTracking();
+    }
     releaseWakeLock();
+}
+
+async function ensureNativeDriverForegroundTracking() {
+    // Keep the Android foreground service alive while the driver is online so
+    // GPS keeps flowing when the app is minimized or the screen is locked.
+    if (!window.LiphtUpNativeStatus?.startDriverTracking || !auth.currentUser) return;
+    try {
+        const token = await auth.currentUser.getIdToken();
+        window.LiphtUpNativeStatus.startDriverTracking(JSON.stringify({
+            state: "on_duty",
+            rideId: "",
+            authToken: token || "",
+            refreshToken: auth.currentUser.refreshToken || "",
+            apiBaseUrl: "https://liphtup.in"
+        }));
+    } catch (err) {
+        console.warn("Could not start native driver foreground tracking:", err);
+    }
 }
 
 function updateDutySwitchUi() {
@@ -889,10 +909,9 @@ function startDriverPresenceTracking() {
         return;
     }
 
-    stopPresenceTracking();
-    acquireWakeLock();
-
-    // Fast initial position broadcast so the driver is visible on map immediately
+    stopPresenceTracking({ keepNative: true });
+    ensureNativeDriverForegroundTracking();
+    acquireWakeLock(); so the driver is visible on map immediately
     const cachedPos = readCachedDriverLocation();
     const now = Date.now();
     if (cachedPos && isDriverDutyOnline() && (now - (lastPresenceWriteAt || 0) > 4000)) {
@@ -1821,6 +1840,7 @@ async function completeRideJob() {
 
     const completedRideId = currentlyAssignedRideId;
     try {
+        const result = await transitionRideThroughBackend(completedRideId, "complete");
         const rideData = result.ride || activeDriverRideData || {};
         const totalFarePaise = Number(rideData.farePaise) || Math.round(parseFloat(rideData.fare || 0) * 100);
         const walletPaidPaise = Number(rideData.walletPaidAmountPaise) || Math.round(parseFloat(rideData.wallet_paid_amount || 0) * 100);

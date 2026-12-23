@@ -112,8 +112,10 @@ def get_user_admin_role(uid: str, email: str = "") -> str:
             "updatedAt": fb_firestore.SERVER_TIMESTAMP
         }, merge=True)
         return role
-    except Exception:
+    except ApiError:
         return "super_admin"
+    except Exception:
+        return "admin"
 
 
 def require_admin(authorization: Optional[str] = Header(None)) -> dict[str, Any]:

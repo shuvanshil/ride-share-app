@@ -198,27 +198,35 @@ export function renderPaymentsTable() {
             ? `<span class="badge bg-purple-lt text-purple ms-1">OFFLINE / CASH</span>`
             : '';
 
+        const escHtml = (v) => String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+
         let actionsHtml = '';
         if (p.status === 'submitted') {
             actionsHtml = `
                 <div class="d-flex gap-2">
-                    <button class="btn btn-primary btn-sm verify-pay-btn d-inline-flex align-items-center gap-1" data-id="${p.paymentId}" type="button">
+                    <button class="btn btn-primary btn-sm verify-pay-btn d-inline-flex align-items-center gap-1" data-id="${escHtml(p.paymentId)}" type="button">
                         <i class="ti ti-receipt"></i> Verify
                     </button>
-                    <button class="btn btn-outline-danger btn-sm decline-pay-btn d-inline-flex align-items-center gap-1" data-id="${p.paymentId}" type="button">
+                    <button class="btn btn-outline-danger btn-sm decline-pay-btn d-inline-flex align-items-center gap-1" data-id="${escHtml(p.paymentId)}" type="button">
                         <i class="ti ti-x"></i> Decline
                     </button>
                 </div>
             `;
         } else if (p.status === 'approved') {
-            actionsHtml = `<small class="text-success fw-bold"><i class="ti ti-check me-1"></i>Approved by ${p.verifiedByAdminEmail || 'Admin'}<br>${verDate}</small>`;
+            actionsHtml = `<small class="text-success fw-bold"><i class="ti ti-check me-1"></i>Approved by ${escHtml(p.verifiedByAdminEmail || 'Admin')}<br>${escHtml(verDate)}</small>`;
         } else if (p.status === 'declined') {
-            actionsHtml = `<small class="text-danger fw-bold"><i class="ti ti-x me-1"></i>Declined by ${p.verifiedByAdminEmail || 'Admin'}<br>${p.declineReason || ''}</small>`;
+            actionsHtml = `<small class="text-danger fw-bold"><i class="ti ti-x me-1"></i>Declined by ${escHtml(p.verifiedByAdminEmail || 'Admin')}<br>${escHtml(p.declineReason || '')}</small>`;
         }
 
-        const methodLabel = (p.paymentMethod || 'upi').toUpperCase();
-        const refNote = p.paymentReference ? `<br><small class="text-secondary">Ref: ${p.paymentReference}</small>` : '';
-        const rowProofUrl = p.proofDownloadUrl || p.proof_download_url || p.proofUrl || p.downloadUrl;
+        const methodLabel = escHtml((p.paymentMethod || 'upi').toUpperCase());
+        const refNote = p.paymentReference ? `<br><small class="text-secondary">Ref: ${escHtml(p.paymentReference)}</small>` : '';
+        const rawProofUrl = p.proofDownloadUrl || p.proof_download_url || p.proofUrl || p.downloadUrl;
+        const rowProofUrl = (rawProofUrl && /^https?:\/\//i.test(String(rawProofUrl).trim())) ? escHtml(String(rawProofUrl).trim()) : '';
         const proofLink = rowProofUrl ? `<br><a href="${rowProofUrl}" target="_blank" rel="noopener noreferrer" class="small text-primary text-decoration-none" style="font-size: 11px;"><i class="ti ti-photo me-1"></i>View Screenshot</a>` : (p.proofStoragePath ? `<br><span class="small text-secondary" style="font-size: 11px;"><i class="ti ti-photo me-1"></i>Proof Attached</span>` : '');
 
         const instanceBadge = (p.instanceCount && p.instanceCount > 1)
@@ -228,12 +236,12 @@ export function renderPaymentsTable() {
         return `
             <tr>
                 <td>
-                    <strong>${p.driverName || 'Driver'}</strong>${manualBadge}<br>
-                    <small class="text-secondary">${p.driverPhone || p.driverId || ''}</small>
+                    <strong>${escHtml(p.driverName || 'Driver')}</strong>${manualBadge}<br>
+                    <small class="text-secondary">${escHtml(p.driverPhone || p.driverId || '')}</small>
                 </td>
                 <td>
-                    <strong>${p.weekLabel || p.weekId}</strong><br>
-                    <small class="text-secondary">Week ID: ${p.weekId}</small>
+                    <strong>${escHtml(p.weekLabel || p.weekId)}</strong><br>
+                    <small class="text-secondary">Week ID: ${escHtml(p.weekId)}</small>
                 </td>
                 <td>
                     <strong class="text-success">₹${p.amount || 140}</strong>${instanceBadge}

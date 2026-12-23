@@ -105,8 +105,8 @@ public class PushNotificationService extends FirebaseMessagingService {
                 || (rawTitle != null && (rawTitle.toLowerCase().contains("ride request") || rawTitle.toLowerCase().contains("new passenger")))
         );
 
-        if (isRideRequestPush && isPassengerLoggedIn() && !isDriverLoggedIn()) {
-            Log.d(TAG, "Suppressing driver ride request notification: Active user is logged in as a passenger. Current role: "
+        if (isRideRequestPush && !isDriverLoggedIn()) {
+            Log.d(TAG, "Suppressing driver ride request notification: no driver is logged in. Current role: "
                     + getSharedPreferences("liphtup_prefs", MODE_PRIVATE).getString("user_role", "none"));
             return;
         }

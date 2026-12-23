@@ -28,11 +28,17 @@ class ApiError(Exception):
         message: str,
         status_code: int = 500,
         extra: Optional[dict[str, Any]] = None,
+        details: Optional[dict[str, Any]] = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
-        self.extra = extra or {}
+        merged: dict[str, Any] = {}
+        if extra:
+            merged.update(extra)
+        if details:
+            merged.update(details)
+        self.extra = merged
 
     def to_payload(self) -> dict[str, Any]:
         payload = {"error": self.message}

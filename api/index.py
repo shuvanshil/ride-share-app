@@ -60,10 +60,9 @@ class ForceCORSMiddleware(BaseHTTPMiddleware):
             except Exception as e:
                 import traceback
                 traceback.print_exc()
-                err_msg = str(e) if str(e) else "Internal server error"
                 response = JSONResponse(
                     status_code=500,
-                    content={"error": err_msg}
+                    content={"error": "Internal server error"}
                 )
 
         # Inject CORS headers into EVERY response

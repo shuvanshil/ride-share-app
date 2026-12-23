@@ -65,10 +65,14 @@ function loadGoogleMaps() {
 let passengerUserInteracted = false;
 
 function ensureMap(center) {
-    const mapsApi = window.google.maps;
+    const mapsApi = window.google?.maps;
+    if (!mapsApi) return null;
+    const safeCenter = (center && Number.isFinite(Number(center.lat)) && Number.isFinite(Number(center.lng)))
+        ? { lat: Number(center.lat), lng: Number(center.lng) }
+        : { lat: 23.8315, lng: 91.2868 };
     if (!map) {
         map = new mapsApi.Map(document.getElementById('track-map'), {
-            center,
+            center: safeCenter,
             zoom: 15,
             disableDefaultUI: true,
             zoomControl: true,
@@ -898,7 +902,7 @@ function renderSnapshot(data) {
     const pickup = (!isPickedUp && data.pickup_lat && data.pickup_lng) ? { lat: data.pickup_lat, lng: data.pickup_lng } : null;
     const drop = (data.drop_lat && data.drop_lng) ? { lat: data.drop_lat, lng: data.drop_lng } : null;
     const center = driverLoc || pickup || drop;
-    ensureMap(center);
+    if (!ensureMap(center)) return;
     updateMarker(markers, 'pickup', pickup, { title: "Pickup", label: "P" });
     if (drop) updateMarker(markers, 'drop', drop, { title: "Destination", label: "X" });
 
