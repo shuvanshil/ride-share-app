@@ -4,6 +4,7 @@ import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/
 import { showAlert, showConfirm } from './dialog.js';
 import { hideInitialLoader } from './loading.js';
 import { unregisterDevicePushToken } from '../platform/notifications.js';
+import { stopDriverTracking } from '../platform/geolocation.js';
 import { t } from './i18n.js';
 import { forgetRememberedAccount } from './remembered-accounts.js';
 
@@ -639,7 +640,12 @@ async function logoutCurrentUser() {
                 }).catch(() => {});
             }
         }
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
+        try { stopDriverTracking(); } catch (_) {}
+        try {
+            if (window.LiphtUpNative && typeof window.LiphtUpNative.setUserRole === 'function') window.LiphtUpNative.setUserRole('');
+            if (window.LiphtUpNativeStatus && typeof window.LiphtUpNativeStatus.setUserRole === 'function') window.LiphtUpNativeStatus.setUserRole('');
+        } catch (_) {}
         await unregisterDevicePushToken().catch(() => {});
         await signOut(auth);
     } catch (err) {
@@ -686,7 +692,7 @@ async function deleteAccount(event) {
             throw new Error(data.error || t('profile.delete_failed', "Could not delete your account. Please try again."));
         }
 
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
         if (currentProfile?.role) {
             forgetRememberedAccount(currentProfile.role);
         }
@@ -1013,6 +1019,77 @@ function closeWalletSheet() {
     document.body.classList.remove('profile-wallet-open');
 }
 
+function getUpcomingSettlementDateLabel(rawDateStr) {
+    if (!rawDateStr || typeof rawDateStr !== 'string') return '';
+    const clean = rawDateStr.trim();
+    if (!clean || /to be scheduled|not set|none|null/i.test(clean)) return '';
+
+    // Parse YYYY-MM-DD as IST date or fallback to Date.parse
+    let parsedDate = null;
+    const ymdMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymdMatch) {
+        const y = Number(ymdMatch[1]);
+        const m = Number(ymdMatch[2]) - 1;
+        const d = Number(ymdMatch[3]);
+        parsedDate = new Date(y, m, d);
+    } else {
+        const attempt = new Date(clean);
+        if (!Number.isNaN(attempt.getTime())) {
+            parsedDate = new Date(attempt.getFullYear(), attempt.getMonth(), attempt.getDate());
+        }
+    }
+
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
+        return '';
+    }
+
+    // Compare against today's date in IST (UTC+05:30)
+    const now = new Date();
+    const istNow = new Date(now.getTime() + (now.getTimezoneOffset() * 60000) + (5.5 * 3600 * 1000));
+    const todayStart = new Date(istNow.getFullYear(), istNow.getMonth(), istNow.getDate());
+    if (parsedDate.getTime() < todayStart.getTime()) {
+        return '';
+    }
+
+    return parsedDate.toLocaleDateString('en-IN', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+    });
+}
+
+async function loadDriverNextSettlementDate(idToken) {
+    const card = document.getElementById('driver-next-settlement-card');
+    const dateVal = document.getElementById('driver-next-settlement-date-val');
+    if (!card || !dateVal) return;
+
+    if (currentProfile?.role !== 'driver') {
+        card.classList.add('d-none');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/wallet/driver/settlement-info', {
+            headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' }
+        });
+        if (!res.ok) {
+            card.classList.add('d-none');
+            return;
+        }
+        const data = await res.json().catch(() => ({}));
+        const formatted = getUpcomingSettlementDateLabel(data?.nextSettlementDate);
+        if (formatted) {
+            dateVal.innerText = formatted;
+            card.classList.remove('d-none');
+        } else {
+            card.classList.add('d-none');
+        }
+    } catch (_) {
+        card.classList.add('d-none');
+    }
+}
+
 async function loadWalletData() {
     if (!currentAuthUser) return;
     const balanceEl = document.getElementById('profile-wallet-balance-val');
@@ -1022,6 +1099,7 @@ async function loadWalletData() {
 
     try {
         const idToken = await currentAuthUser.getIdToken();
+        const settlementPromise = loadDriverNextSettlementDate(idToken);
         const res = await fetch('/api/wallet', {
             headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' }
         });
@@ -1050,12 +1128,12 @@ async function loadWalletData() {
             if (rideCard) rideCard.classList.add('d-none');
         }
 
-        // Load transaction history
-        await loadWalletTransactions();
+        // Load transaction history and ensure settlement date finished
+        await Promise.all([loadWalletTransactions(), settlementPromise]);
     } catch (error) {
         console.error('Wallet load error:', error);
         if (listEl) {
-            listEl.innerHTML = `<div class="wallet-empty-state"><p class="text-danger small">${error.message || t('common.error_occurred')}</p></div>`;
+            listEl.innerHTML = `<div class="wallet-empty-state"><p class="text-danger small">${escapeHtmlText(error.message || t('common.error_occurred'))}</p></div>`;
         }
     }
 }
@@ -1119,16 +1197,16 @@ async function loadWalletTransactions(isLoadMore = false) {
                     </div>
                     <div class="wallet-tx-details">
                         <div class="d-flex justify-content-between align-items-center mb-1">
-                            <strong class="wallet-tx-desc">${tx.description || t('wallet.title')}</strong>
+                            <strong class="wallet-tx-desc">${escapeHtmlText(tx.description || t('wallet.title'))}</strong>
                             <strong class="wallet-tx-amt ${amtClass}">${sign}₹${(tx.amount ?? 0).toLocaleString('en-IN')}</strong>
                         </div>
                         <div class="d-flex justify-content-between align-items-center">
-                            <span class="wallet-tx-date">${dateStr}</span>
-                            <span class="badge ${statusBadgeClass} rounded-pill px-2 py-1 small" style="font-size:10px;">${statusLabel}</span>
+                            <span class="wallet-tx-date">${escapeHtmlText(dateStr)}</span>
+                            <span class="badge ${statusBadgeClass} rounded-pill px-2 py-1 small" style="font-size:10px;">${escapeHtmlText(statusLabel)}</span>
                         </div>
                         ${tx.tags && tx.tags.length ? `
                             <div class="wallet-tx-tags mt-1">
-                                ${tx.tags.map(tag => `<span class="badge bg-success-subtle text-success me-1" style="font-size:9px;">${tag}</span>`).join('')}
+                                ${tx.tags.map(tag => `<span class="badge bg-success-subtle text-success me-1" style="font-size:9px;">${escapeHtmlText(tag)}</span>`).join('')}
                             </div>
                         ` : ''}
                     </div>

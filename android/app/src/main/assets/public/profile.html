@@ -1000,6 +1000,23 @@
                     <p class="wallet-balance-sub" data-i18n="wallet.available_credits">Available Wallet Credits</p>
                 </div>
 
+                <!-- Driver Next Settlement Date Card (shown only when admin sets an upcoming date) -->
+                <div id="driver-next-settlement-card" class="d-none mb-3" style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:14px;padding:12px 14px;display:flex;align-items:center;gap:12px;">
+                    <div style="width:38px;height:38px;border-radius:10px;background:#DBEAFE;color:#1D4ED8;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                        </svg>
+                    </div>
+                    <div style="min-width:0;flex:1;">
+                        <div style="font-size:12px;font-weight:600;color:#1E40AF;text-transform:uppercase;letter-spacing:0.03em;" data-i18n="wallet.next_settlement_date">Next Settlement Date</div>
+                        <div id="driver-next-settlement-date-val" style="font-size:16px;font-weight:800;color:#0F172A;line-height:1.25;">—</div>
+                        <div style="font-size:12px;color:#475569;" data-i18n="wallet.next_settlement_hint">Your wallet balance will be settled to your UPI on this date.</div>
+                    </div>
+                </div>
+
                 <!-- Active Ride Payable Shortcut Banner -->
                 <div id="profile-wallet-active-ride-card" class="wallet-active-ride-card d-none">
                     <div class="wallet-active-ride-left">

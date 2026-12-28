@@ -1019,6 +1019,77 @@ function closeWalletSheet() {
     document.body.classList.remove('profile-wallet-open');
 }
 
+function getUpcomingSettlementDateLabel(rawDateStr) {
+    if (!rawDateStr || typeof rawDateStr !== 'string') return '';
+    const clean = rawDateStr.trim();
+    if (!clean || /to be scheduled|not set|none|null/i.test(clean)) return '';
+
+    // Parse YYYY-MM-DD as IST date or fallback to Date.parse
+    let parsedDate = null;
+    const ymdMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymdMatch) {
+        const y = Number(ymdMatch[1]);
+        const m = Number(ymdMatch[2]) - 1;
+        const d = Number(ymdMatch[3]);
+        parsedDate = new Date(y, m, d);
+    } else {
+        const attempt = new Date(clean);
+        if (!Number.isNaN(attempt.getTime())) {
+            parsedDate = new Date(attempt.getFullYear(), attempt.getMonth(), attempt.getDate());
+        }
+    }
+
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
+        return '';
+    }
+
+    // Compare against today's date in IST (UTC+05:30)
+    const now = new Date();
+    const istNow = new Date(now.getTime() + (now.getTimezoneOffset() * 60000) + (5.5 * 3600 * 1000));
+    const todayStart = new Date(istNow.getFullYear(), istNow.getMonth(), istNow.getDate());
+    if (parsedDate.getTime() < todayStart.getTime()) {
+        return '';
+    }
+
+    return parsedDate.toLocaleDateString('en-IN', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+    });
+}
+
+async function loadDriverNextSettlementDate(idToken) {
+    const card = document.getElementById('driver-next-settlement-card');
+    const dateVal = document.getElementById('driver-next-settlement-date-val');
+    if (!card || !dateVal) return;
+
+    if (currentProfile?.role !== 'driver') {
+        card.classList.add('d-none');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/wallet/driver/settlement-info', {
+            headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' }
+        });
+        if (!res.ok) {
+            card.classList.add('d-none');
+            return;
+        }
+        const data = await res.json().catch(() => ({}));
+        const formatted = getUpcomingSettlementDateLabel(data?.nextSettlementDate);
+        if (formatted) {
+            dateVal.innerText = formatted;
+            card.classList.remove('d-none');
+        } else {
+            card.classList.add('d-none');
+        }
+    } catch (_) {
+        card.classList.add('d-none');
+    }
+}
+
 async function loadWalletData() {
     if (!currentAuthUser) return;
     const balanceEl = document.getElementById('profile-wallet-balance-val');
@@ -1028,6 +1099,7 @@ async function loadWalletData() {
 
     try {
         const idToken = await currentAuthUser.getIdToken();
+        const settlementPromise = loadDriverNextSettlementDate(idToken);
         const res = await fetch('/api/wallet', {
             headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' }
         });
@@ -1056,8 +1128,8 @@ async function loadWalletData() {
             if (rideCard) rideCard.classList.add('d-none');
         }
 
-        // Load transaction history
-        await loadWalletTransactions();
+        // Load transaction history and ensure settlement date finished
+        await Promise.all([loadWalletTransactions(), settlementPromise]);
     } catch (error) {
         console.error('Wallet load error:', error);
         if (listEl) {

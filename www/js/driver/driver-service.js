@@ -1188,10 +1188,19 @@ function renderIncomingRideCard(rideId, ride = {}) {
 }
 
 function renderNoIncomingRequests() {
+    if (!ridesContainer || !noRidesMsg) return;
     ridesContainer.innerHTML = "";
     ridesContainer.appendChild(noRidesMsg);
-    noRidesMsg.querySelector('strong').innerText = t('driver.searching_passengers_title', "Searching nearby passengers");
-    noRidesMsg.querySelector('p').innerText = t('driver.keep_open_hint', "Keep this page open to receive targeted requests.");
+    const isOffline = (currentUser?.driverAvailability || "offline") === "offline";
+    const strongEl = noRidesMsg.querySelector('strong');
+    const pEl = noRidesMsg.querySelector('p');
+    if (isOffline) {
+        if (strongEl) strongEl.innerText = t('driver.currently_offline', "You are currently offline");
+        if (pEl) pEl.innerText = t('driver.go_online_hint', "Go online to start receiving ride requests.");
+    } else {
+        if (strongEl) strongEl.innerText = t('driver.searching_passengers_title', "Searching nearby passengers");
+        if (pEl) pEl.innerText = t('driver.keep_open_hint', "Keep this page open to receive targeted requests.");
+    }
     noRidesMsg.classList.remove('d-none');
 }
 
@@ -1319,8 +1328,10 @@ function startIncomingRideListener() {
         console.error("Driver service incoming ride listener failed:", error);
         clearAllRideRequestTimers();
         renderNoIncomingRequests();
-        noRidesMsg.querySelector('strong').innerText = "Could not sync ride requests";
-        noRidesMsg.querySelector('p').innerText = "Check your connection and keep this page open.";
+        if ((currentUser?.driverAvailability || "offline") !== "offline") {
+            noRidesMsg.querySelector('strong').innerText = "Could not sync ride requests";
+            noRidesMsg.querySelector('p').innerText = "Check your connection and keep this page open.";
+        }
     });
 }
 
@@ -5028,6 +5039,10 @@ function updateDriverAvailabilityUI(statusOverride) {
     }
 
     setLocationOverlayOfflineState(isOffline);
+
+    if (ridesContainer && noRidesMsg && !currentRideId && !ridesContainer.querySelector('.driver-ride-request-card')) {
+        renderNoIncomingRequests();
+    }
 }
 
 let isTogglingOnlineStatus = false;
