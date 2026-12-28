@@ -306,27 +306,6 @@
         </div>
     </div>
 
-    <!-- NON-CLOSABLE ACCOUNT HOLD MODAL OVERLAY (10+ UNPAID WEEKS) -->
-    <div id="account-hold-modal-overlay" class="py-modal-overlay non-closable d-none">
-        <div class="py-modal-card text-center" style="max-width: 400px; border: 2px solid #DC2626;">
-            <div class="py-modal-body p-4">
-                <div class="py-hold-icon-circle mb-3">
-                    <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="#DC2626" stroke-width="2">
-                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                    </svg>
-                </div>
-                <h3 class="text-danger fw-extrabold mb-2" style="font-size: 1.25rem;" data-i18n="driver.hold_title">Account Temporarily On Hold</h3>
-                <p class="text-secondary small mb-4" style="line-height: 1.5;" data-i18n="driver.hold_desc">
-                    Your driver account has been placed on hold because weekly fee payments for <strong>10 or more weeks</strong> have not been received. Please complete your payment below to request account reactivation.
-                </p>
-                <button id="hold-pay-now-btn" type="button" class="fee-pay-cta-btn w-100" data-i18n="driver.pay_fees_btn">
-                    Pay Outstanding Weekly Fees
-                </button>
-            </div>
-        </div>
-    </div>
-
     <!-- CALCULATION BREAKDOWN MODAL -->
     <div id="fee-calc-modal" class="fee-calc-modal d-none" role="dialog" aria-modal="true" aria-labelledby="fee-calc-title">
         <div class="fee-calc-modal-card">

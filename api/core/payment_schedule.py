@@ -314,7 +314,8 @@ def calculate_dues_and_upcoming(
     if total_amount == 0 and not current_is_approved and not current_is_under_review:
         total_amount = DEFAULT_WEEKLY_FEE
 
-    is_account_on_hold = (consecutive_count >= 10) and (not current_is_approved)
+    # Legacy 10-week hold disabled; account restrictions are now managed by the per-day KM fee engine.
+    is_account_on_hold = False
 
     next_monday = monday_dt + datetime.timedelta(days=7)
     next_sunday = next_monday + datetime.timedelta(days=6)
@@ -330,7 +331,6 @@ def calculate_dues_and_upcoming(
         "totalAmountToBePaid": total_amount,
         "consecutiveUnpaidWeeks": consecutive_count,
         "isAccountOnHold": is_account_on_hold,
-        "holdLimitWeeks": 10,
         "upcomingWeek": {
             "dueDateLabel": upcoming_due_label,
             "amount": DEFAULT_WEEKLY_FEE,

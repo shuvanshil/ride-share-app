@@ -78,9 +78,7 @@ const uploadProgressWrap = document.getElementById('fee-upload-progress-wrap');
 const uploadProgressBar = document.getElementById('fee-upload-progress-bar');
 const uploadStatusText = document.getElementById('fee-upload-status-text');
 
-// Account Hold & History Modals
-const accountHoldModal = document.getElementById('account-hold-modal-overlay');
-const holdPayNowBtn = document.getElementById('hold-pay-now-btn');
+// History Modal
 const historyModal = document.getElementById('py-history-modal');
 const historyModalCloseBtn = document.getElementById('py-modal-close-btn');
 const fullHistoryList = document.getElementById('py-full-history-list');

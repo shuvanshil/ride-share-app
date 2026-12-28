@@ -1,8 +1,8 @@
 /**
  * driver-payment-reminder.js
  *
- * Driver Weekly Payment Reminder Modal System for LiphtUp (Web and Capacitor Android).
- * Displays overdue weekly payment reminder and payment decline notices with 4-hour snooze,
+ * Driver Service Fee Payment Reminder Modal System for LiphtUp (Web and Capacitor Android).
+ * Displays overdue platform fee reminders and payment decline notices with snooze,
  * priority management (declined > overdue), translation support (i18n), and deduplication.
  */
 
@@ -414,14 +414,14 @@ class PaymentReminderManager {
         this.activeType = type;
 
         // Texts with translation support and defaults
-        const overdueTitle = t('payment_reminder.overdue_title', "A Friendly Reminder About Your Weekly Service Payment");
-        const overdueNotice = t('payment_reminder.overdue_notice', "Dear Driver, your service payment for this week is still pending. Your contribution helps us maintain and improve LiphtUp so we can continue serving you and our passengers. Whenever convenient, please complete your payment. Thank you for being a valued part of LiphtUp!");
+        const overdueTitle = t('payment_reminder.overdue_title', "A Friendly Reminder About Your Service Fee");
+        const overdueNotice = t('payment_reminder.overdue_notice', "Dear Driver, your pending platform service fee is overdue. Your contribution helps us maintain and improve LiphtUp so we can continue serving you and our passengers. Please complete your payment to continue receiving ride requests. Thank you for being a valued part of LiphtUp!");
 
         const declinedTitle = t('payment_reminder.declined_title', "Action Needed for Your Service Payment");
         const declinedNotice = t('payment_reminder.declined_notice', "Dear Driver, your recent service payment could not be approved. Please visit your payment page to review its current status and any feedback provided by our team. You can then make the necessary corrections and submit your payment again. Thank you for your patience and understanding.");
 
-        const deadlineTitle = "Weekly Platform Fee Deadline Reminder";
-        const deadlineNotice = `Dear Driver, your weekly platform fee of ₹${reminder.amount || '0'} is due this ${reminder.deadline || 'Sunday 11:59 PM'} (${reminder.remaining_hours || 0}h remaining). Please complete your payment before the deadline to avoid service interruption.`;
+        const deadlineTitle = "Platform Fee Deadline Reminder";
+        const deadlineNotice = `Dear Driver, your platform service fee of ₹${reminder.amount || '0'} is due by ${reminder.deadline || 'the upcoming deadline'} (${reminder.remaining_hours || 0}h remaining). Please complete your payment before the deadline to avoid service interruption.`;
 
         const remindLaterText = t('payment_reminder.remind_later', "Remind me later");
         const payNowText = t('payment_reminder.pay_now', "Pay now");
@@ -464,7 +464,7 @@ class PaymentReminderManager {
             const assetSrc = window.getPlatformUrl ? window.getPlatformUrl('assets/branding/payment-reminder-illustration.png') : 'assets/branding/payment-reminder-illustration.png';
             illustrationHtml = `
                 <div class="pr-illustration-wrap">
-                    <img src="${assetSrc}" alt="Weekly Service Payment Reminder" class="pr-illustration-img">
+                    <img src="${assetSrc}" alt="Service Fee Payment Reminder" class="pr-illustration-img">
                 </div>
             `;
         }
