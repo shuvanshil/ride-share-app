@@ -756,14 +756,16 @@ def get_driver_fee_summary(
     # Restriction evaluation:
     # Check if driver payment pause is active in systemSettings
     is_paused = False
+    pause_message = ""
     try:
         pause_snap = db.collection("systemSettings").document("driverPaymentPause").get()
         if pause_snap.exists:
             p_data = pause_snap.to_dict() or {}
             is_paused = bool(p_data.get("isPaused", False))
+            pause_message = str(p_data.get("message") or "").strip()
             start_d = p_data.get("startDate")
             end_d = p_data.get("endDate")
-            if is_paused and start_d and end_d:
+            if is_paused and (start_d or end_d):
                 from .payment_schedule import is_date_in_pause_range
                 is_paused = is_date_in_pause_range(curr, start_d, end_d, True)
     except Exception:
@@ -954,6 +956,7 @@ def get_driver_fee_summary(
     return {
         "server_now": curr.isoformat(),
         "isPaused": is_paused,
+        "pauseMessage": pause_message if (is_paused and pause_message) else None,
         "payable_paise": payable_paise,
         "payable_inr": paise_to_rupees_float(payable_paise),
         "under_review_paise": under_review_paise,

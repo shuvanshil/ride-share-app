@@ -379,16 +379,9 @@ function renderPaymentPage(data) {
     // 1. Render Status Banner
     renderStatusBanner(state, totalAmount, { ...data, declineReason: activeDeclineReason }, pauseMessage);
 
-    // Toggle between calm No-Dues card and 3-step payment timeline
+    // Hide 3-step payment timeline when nothing is due or paid this week (top banner already explains no dues)
     const timelineSection = document.getElementById('fee-timeline-section');
-    const noDuesCard = document.getElementById('fee-no-dues-card');
-    if (state === 'no_dues') {
-        timelineSection?.classList.add('d-none');
-        noDuesCard?.classList.remove('d-none');
-    } else {
-        timelineSection?.classList.remove('d-none');
-        noDuesCard?.classList.add('d-none');
-    }
+    timelineSection?.classList.toggle('d-none', state === 'no_dues');
 
     // 2. Render Timeline Axis Nodes
     renderTimelineNodes(state);
