@@ -3843,13 +3843,13 @@ function showPickupSuggestions(pickupInput, pickups, showEmptyMessage = true) {
             if (existingDestination) {
                 window.selectedDestination = existingDestination;
                 const fareQuoteBox = document.getElementById("fare-quote-box");
-                const fareAmountSpan = document.getElementById("fare-amount");
-                if (fareQuoteBox && fareAmountSpan) {
-                    fareAmountSpan.innerText = "Just a sec...";
+                const fareAmountSpan = document.getElementById("fare-amount") || document.getElementById("availability-price-amount");
+                if (fareAmountSpan) fareAmountSpan.innerText = "Just a sec...";
+                if (fareQuoteBox) {
                     fareQuoteBox.classList.remove("d-none");
                     fareQuoteBox.classList.add("d-flex");
-                    await renderDestinationFare(existingDestination, fareQuoteBox, fareAmountSpan);
                 }
+                await renderDestinationFare(existingDestination, fareQuoteBox, fareAmountSpan);
             }
         });
     });
@@ -4883,21 +4883,32 @@ export async function fetchRoadRouteDetails(origin, destination) {
     return null;
 }
 
+let fareQuoteRequestSeq = 0;
+
 async function renderDestinationFare(destination, fareQuoteBox, fareAmountSpan) {
+    const requestSeq = ++fareQuoteRequestSeq;
     const destinationCoords = normalizeCoordinatePair(destination.lat, destination.lng);
     if (!Number.isFinite(destinationCoords.lat) || !Number.isFinite(destinationCoords.lng)) {
         return false;
     }
 
+    const resolvedFareAmountEl = fareAmountSpan || document.getElementById("fare-amount") || document.getElementById("availability-price-amount");
+    const isAvailabilityPriceEl = resolvedFareAmountEl?.id === "availability-price-amount";
+
     const routeDetails = await fetchRoadRouteDetails(
         { lat: userLatitude, lng: userLongitude },
         destinationCoords
     );
+    // Ignore stale responses if the user changed pickup or destination while fetching
+    if (requestSeq !== fareQuoteRequestSeq) {
+        return true;
+    }
+
     const distance = Number(routeDetails?.distanceKm);
     if (!Number.isFinite(distance) || distance < 0) {
         window.latestFareQuote = null;
         window.dispatchEvent(new CustomEvent("fare-quote-reset"));
-        if (fareAmountSpan) fareAmountSpan.innerText = "Road route unavailable";
+        if (resolvedFareAmountEl) resolvedFareAmountEl.innerText = isAvailabilityPriceEl ? "—" : "Road route unavailable";
         if (fareQuoteBox) {
             fareQuoteBox.classList.remove("d-none");
             fareQuoteBox.classList.add("d-flex");
@@ -4908,7 +4919,7 @@ async function renderDestinationFare(destination, fareQuoteBox, fareAmountSpan) 
     if (!isDistanceServiceable(distance)) {
         window.latestFareQuote = null;
         window.dispatchEvent(new CustomEvent("fare-quote-reset"));
-        if (fareAmountSpan) fareAmountSpan.innerText = "Outside service area";
+        if (resolvedFareAmountEl) resolvedFareAmountEl.innerText = isAvailabilityPriceEl ? "—" : "Outside service area";
         if (fareQuoteBox) {
             fareQuoteBox.classList.remove("d-none");
             fareQuoteBox.classList.add("d-flex");
@@ -4941,7 +4952,9 @@ async function renderDestinationFare(destination, fareQuoteBox, fareAmountSpan) 
         fare_options: fareOptions
     };
 
-    if (fareAmountSpan) fareAmountSpan.innerText = "Choose a ride";
+    if (resolvedFareAmountEl && !isAvailabilityPriceEl) {
+        resolvedFareAmountEl.innerText = "Choose a ride";
+    }
     if (fareQuoteBox) {
         fareQuoteBox.classList.remove("d-none");
         fareQuoteBox.classList.add("d-flex");
@@ -5126,10 +5139,13 @@ window.addEventListener("locations-swapped", async (event) => {
     });
 
     const fareQuoteBox = document.getElementById("fare-quote-box");
-    const fareAmountSpan = document.getElementById("fare-amount");
-    if (fareQuoteBox && fareAmountSpan) {
-        await renderDestinationFare(window.selectedDestination, fareQuoteBox, fareAmountSpan);
+    const fareAmountSpan = document.getElementById("fare-amount") || document.getElementById("availability-price-amount");
+    if (fareAmountSpan) fareAmountSpan.innerText = "Just a sec...";
+    if (fareQuoteBox) {
+        fareQuoteBox.classList.remove("d-none");
+        fareQuoteBox.classList.add("d-flex");
     }
+    await renderDestinationFare(window.selectedDestination, fareQuoteBox, fareAmountSpan);
 });
 
 // Expand map, show navigation toggle, and turn off passenger marker ripple & "You are here" tag once driver is assigned

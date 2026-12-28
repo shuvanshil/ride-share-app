@@ -12,7 +12,7 @@ import {
 import { calculateServiceFare, getServiceFarePolicy } from '../shared/fare-policy.js';
 import { showAlert, showConfirm } from '../shared/dialog.js';
 import { share, copyToClipboard } from '../platform/share.js';
-import { getCurrentPosition } from '../platform/geolocation.js';
+import { getCurrentPosition, openGoogleMapsNavigation } from '../platform/geolocation.js';
 import { schedulePrompt as triggerRideFeedback } from './passenger-feedback.js';
 import { showFareSummaryModal } from './passenger-fare-summary.js';
 import { t } from '../shared/i18n.js';
@@ -461,12 +461,27 @@ async function togglePassengerShareTrip() {
                 url: trackUrl
             };
 
-            const result = await share(shareData);
-            if (result.ok) return;
+            try {
+                const result = await share(shareData);
+                if (result && result.ok) return;
+                if (result && result.reason === 'aborted') return;
+            } catch (err) {
+                console.warn("Native trip share failed, using fallback:", err);
+            }
 
-            if (result.reason !== 'aborted') {
-                const copied = await copyToClipboard(`${shareData.text} ${trackUrl}`);
-                await showAlert(copied ? "Tracking link copied. Send it to a trusted contact." : trackUrl);
+            // Social share fallback matching home page "Invite Friends" flow
+            const shareText = `${shareData.text} ${trackUrl}`;
+            const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`;
+            try {
+                const opened = window.open(whatsappUrl, '_blank');
+                if (opened) return;
+            } catch (e) {
+                console.warn("WhatsApp trip share intent failed:", e);
+            }
+
+            const copied = await copyToClipboard(shareText);
+            if (!copied) {
+                await showAlert(trackUrl);
             }
         } else {
             await showAlert("Live trip sharing turned off.");
@@ -542,11 +557,11 @@ function renderPassengerDriverCard(ride) {
         insertPassengerLifecycleCard(driverCard, document.getElementById('passenger-verification-pin-box') || document.getElementById('request-ride-btn'));
     }
 
-    const driverName = ride.driver_name || "Assigned Driver";
-    const vehicleModel = ride.vehicle_model || "Vehicle";
-    const vehicleNumber = ride.vehicle_number || "Number pending";
-    const driverPhone = ride.driver_phone || "";
-    const serviceLabel = ride.service_name || (ride.vehicle_type === "auto" ? "Auto" : "Bike / Scooty");
+    const driverName = escapeHtml(ride.driver_name || "Assigned Driver");
+    const vehicleModel = escapeHtml(ride.vehicle_model || "Vehicle");
+    const vehicleNumber = escapeHtml(ride.vehicle_number || "Number pending");
+    const driverPhone = String(ride.driver_phone || "").replace(/[^0-9+]/g, "");
+    const serviceLabel = escapeHtml(ride.service_name || (ride.vehicle_type === "auto" ? "Auto" : "Bike / Scooty"));
 
     driverCard.innerHTML = `
         <div class="d-flex justify-content-between align-items-start gap-3">
@@ -712,12 +727,12 @@ function showTripProgressPanel(ride) {
         statusSubtext.innerText = panel.classList.contains('is-expanded') ? "Tap to hide details" : subStatus;
     }
 
-    const driverName = ride.driver_name || "Assigned Driver";
-    const vehicleModel = ride.vehicle_model || "Vehicle";
-    const vehicleNumber = ride.vehicle_number || "Number pending";
-    const driverPhone = ride.driver_phone || "";
-    const vehicleType = ride.vehicle_type || "auto";
-    const serviceLabel = ride.service_name || (vehicleType === "auto" ? "Auto" : "Bike / Scooty");
+    const driverName = escapeHtml(ride.driver_name || "Assigned Driver");
+    const vehicleModel = escapeHtml(ride.vehicle_model || "Vehicle");
+    const vehicleNumber = escapeHtml(ride.vehicle_number || "Number pending");
+    const driverPhone = String(ride.driver_phone || "").replace(/[^0-9+]/g, "");
+    const vehicleType = ride.vehicle_type === "bike" ? "bike" : "auto";
+    const serviceLabel = escapeHtml(ride.service_name || (vehicleType === "auto" ? "Auto" : "Bike / Scooty"));
     const driverPhoto = ride.driver_profile_photo || "";
 
     const driverBox = document.getElementById('trip-progress-driver');
@@ -750,6 +765,30 @@ function showTripProgressPanel(ride) {
 
     const pinBox = document.getElementById('trip-progress-pin-box');
     const pinEl = document.getElementById('trip-progress-pin');
+
+    // Open in Google Maps button (same logic as driver side active trip console)
+    const gmapsWrapper = document.getElementById('passenger-gmaps-nav-wrapper');
+    const gmapsBtn = document.getElementById('passenger-open-gmaps-btn');
+    const dropLat = Number(ride.drop_lat ?? ride.dropLat ?? ride.destination?.lat);
+    const dropLng = Number(ride.drop_lng ?? ride.dropLng ?? ride.destination?.lng);
+    const pickupLat = Number(ride.pickup_lat ?? ride.pickupLat ?? ride.pickup?.lat);
+    const pickupLng = Number(ride.pickup_lng ?? ride.pickupLng ?? ride.pickup?.lng);
+    const hasDrop = Number.isFinite(dropLat) && Number.isFinite(dropLng);
+    const hasPickup = Number.isFinite(pickupLat) && Number.isFinite(pickupLng);
+    const navLat = hasDrop ? dropLat : (hasPickup ? pickupLat : NaN);
+    const navLng = hasDrop ? dropLng : (hasPickup ? pickupLng : NaN);
+    const navLabel = hasDrop
+        ? (ride.drop_name || ride.drop_display_address || "Destination")
+        : (ride.pickup_name || ride.pickup_display_address || "Pickup");
+    if (gmapsWrapper && gmapsBtn) {
+        if (Number.isFinite(navLat) && Number.isFinite(navLng)) {
+            gmapsWrapper.classList.remove('d-none');
+            gmapsBtn.onclick = () => openGoogleMapsNavigation(navLat, navLng, navLabel);
+        } else {
+            gmapsWrapper.classList.add('d-none');
+            gmapsBtn.onclick = null;
+        }
+    }
     if (pinEl && ride.verification_pin && (ride.status === "accepted" || ride.status === "arrived")) {
         pinEl.innerText = ride.verification_pin;
         pinBox?.classList.remove('d-none');
