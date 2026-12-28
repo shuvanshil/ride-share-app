@@ -205,12 +205,45 @@ let isFetchingStatus = false;
 let pendingStatusRefetch = false;
 const calculationCache = new Map();
 
+const FEES_SUMMARY_CACHE_KEY_PREFIX = 'liphtup_driver_fees_summary_';
+const FEES_SUMMARY_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function readCachedFeesSummary(uid) {
+    if (!uid) return null;
+    try {
+        const raw = localStorage.getItem(FEES_SUMMARY_CACHE_KEY_PREFIX + uid);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed?.data || !parsed.cachedAt) return null;
+        if (Date.now() - parsed.cachedAt > FEES_SUMMARY_CACHE_TTL_MS) return null;
+        return parsed.data;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeCachedFeesSummary(uid, data) {
+    if (!uid || !data) return;
+    try {
+        localStorage.setItem(FEES_SUMMARY_CACHE_KEY_PREFIX + uid, JSON.stringify({
+            cachedAt: Date.now(),
+            data
+        }));
+    } catch (_) {}
+}
+
+function showPaymentsContent() {
+    if (loadingScreen) loadingScreen.classList.add('d-none');
+    if (mainContainer) mainContainer.classList.remove('d-none');
+}
+
 async function fetchPaymentStatus() {
     if (isFetchingStatus) {
         pendingStatusRefetch = true;
         return;
     }
     isFetchingStatus = true;
+    const uid = currentAuthUser?.uid || '';
     try {
         const token = await getAuthToken();
         if (!token) return;
@@ -230,14 +263,16 @@ async function fetchPaymentStatus() {
         const data = await response.json();
         currentPaymentData = data;
         calculationCache.clear();
+        writeCachedFeesSummary(uid, data);
         renderPaymentPage(data);
     } catch (error) {
         console.error("Error fetching payment status:", error);
-        showAlert(error.message || t('driver.fetch_payment_error', "Failed to load payment details."));
+        if (!currentPaymentData) {
+            showAlert(error.message || t('driver.fetch_payment_error', "Failed to load payment details."));
+        }
     } finally {
         isFetchingStatus = false;
-        if (loadingScreen) loadingScreen.classList.add('d-none');
-        if (mainContainer) mainContainer.classList.remove('d-none');
+        showPaymentsContent();
         if (pendingStatusRefetch) {
             pendingStatusRefetch = false;
             fetchPaymentStatus();
@@ -1570,8 +1605,6 @@ function setupEventListeners() {
     historyModal?.addEventListener('click', (e) => {
         if (e.target === historyModal) closeHistoryModal();
     });
-
-    holdPayNowBtn?.addEventListener('click', openPaymentModal);
 }
 
 window.addEventListener('languageChanged', () => {
@@ -1584,18 +1617,27 @@ window.addEventListener('languageChanged', () => {
 // Firebase Auth Lifecycle
 onAuthStateChanged(auth, async (user) => {
     if (user) {
-        currentAuthUser = user;
-        setupEventListeners();
-        setupRealtimeListener(user.uid);
-        registerDriverPushToken(db, user.uid).catch(() => {});
-
         const urlParams = new URLSearchParams(window.location.search);
         if (urlParams.get('tab') === 'wallet') {
             window.location.href = 'profile.html?open=wallet';
             return;
         }
 
-        await fetchPaymentStatus();
+        currentAuthUser = user;
+        setupEventListeners();
+
+        // Render cached summary immediately while refreshing from backend in parallel
+        const cachedSummary = readCachedFeesSummary(user.uid);
+        if (cachedSummary) {
+            currentPaymentData = cachedSummary;
+            renderPaymentPage(cachedSummary);
+            showPaymentsContent();
+        }
+
+        const fetchPromise = fetchPaymentStatus();
+        setupRealtimeListener(user.uid);
+        registerDriverPushToken(db, user.uid).catch(() => {});
+        await fetchPromise;
     } else {
         currentAuthUser = null;
         if (realtimeUnsubscribe) realtimeUnsubscribe();
