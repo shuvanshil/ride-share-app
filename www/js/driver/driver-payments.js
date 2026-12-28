@@ -168,6 +168,21 @@ function getWeekDaysIST(serverNowStr) {
     return days;
 }
 
+function formatInr(paise) {
+    const val = Number(paise || 0);
+    return (val % 100 === 0) ? String(val / 100) : (val / 100).toFixed(2);
+}
+
+function getTodayISTDateStr(serverNowStr) {
+    const now = serverNowStr ? new Date(serverNowStr) : new Date();
+    const utcMs = now.getTime() + (now.getTimezoneOffset() * 60000);
+    const istDate = new Date(utcMs + (5.5 * 3600 * 1000));
+    const yyyy = istDate.getFullYear();
+    const mm = String(istDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(istDate.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
 function isDayClosedIST(dateStr, serverNowStr) {
     if (!dateStr) return false;
     let now;
@@ -310,9 +325,11 @@ function setupRealtimeListener(uid) {
 // -------------------------------------------------------------
 // UI State Rendering
 // -------------------------------------------------------------
+let userToggledDetailsPanel = false;
+
 function renderPaymentPage(data) {
     const isPaused = Boolean(data.isPaused);
-    const pauseMessage = data.pauseMessage || "Weekly payments are currently paused. Chill and relax — no payment is required during this period.";
+    const pauseMessage = data.pauseMessage || t('driver.payments_paused_desc', "Service fee payments are currently paused. No payment is required during this period.");
 
     const payablePaise = data.payable_paise || 0;
     const overduePaise = data.restriction?.overdue_paise || 0;
@@ -327,21 +344,29 @@ function renderPaymentPage(data) {
     currentBaseFee = baseFee;
     currentOverdueAmount = overdueAmount;
 
-    // Determine normalized current state: 'due', 'submitted', 'approved', 'declined', 'paused', 'no_dues'
-    const hasPaidFees = (data.fees || []).some(f => (f.paid_paise || 0) > 0);
-    const hasApprovedHistory = (data.history || []).some(h => h.status === 'approved');
+    const fees = Array.isArray(data.fees) ? data.fees : [];
+    const history = Array.isArray(data.history) ? data.history : [];
+    const weekDays = getWeekDaysIST(data.server_now);
+    const weekDateSet = new Set(weekDays.map(w => w.dateStr));
+    const weekFees = fees.filter(f => f.serviceDate && weekDateSet.has(f.serviceDate));
 
+    const hasPaidThisWeek = weekFees.some(f => (f.paid_paise || 0) > 0);
+    const latestHistory = history[0] || null;
+    const latestApproved = history.find(h => h.status === 'approved') || null;
+    const latestDeclined = history.find(h => h.status === 'declined') || null;
+    const hasRecentDecline = (latestHistory?.status === 'declined' && totalAmount > 0) || Boolean(data?.declineReason);
+    const activeDeclineReason = data?.declineReason || (latestHistory?.status === 'declined' ? latestHistory.declineReason : '') || '';
+
+    // Determine normalized current state scoped to THIS week (unless paused/overdue/declined)
     let state = 'due';
     if (isPaused) {
         state = 'paused';
-    } else if (isRestricted) {
+    } else if (hasRecentDecline) {
         state = 'declined';
+    } else if (isRestricted) {
+        state = 'overdue';
     } else if (totalAmount === 0 && underReviewPaise === 0) {
-        if (hasPaidFees || hasApprovedHistory) {
-            state = 'approved';
-        } else {
-            state = 'no_dues';
-        }
+        state = hasPaidThisWeek ? 'approved' : 'no_dues';
     } else if (totalAmount === 0 && underReviewPaise > 0) {
         state = 'submitted';
     } else {
@@ -352,19 +377,29 @@ function renderPaymentPage(data) {
     translateDOM(document);
 
     // 1. Render Status Banner
-    renderStatusBanner(state, totalAmount, data, pauseMessage);
+    renderStatusBanner(state, totalAmount, { ...data, declineReason: activeDeclineReason }, pauseMessage);
+
+    // Toggle between calm No-Dues card and 3-step payment timeline
+    const timelineSection = document.getElementById('fee-timeline-section');
+    const noDuesCard = document.getElementById('fee-no-dues-card');
+    if (state === 'no_dues') {
+        timelineSection?.classList.add('d-none');
+        noDuesCard?.classList.remove('d-none');
+    } else {
+        timelineSection?.classList.remove('d-none');
+        noDuesCard?.classList.add('d-none');
+    }
 
     // 2. Render Timeline Axis Nodes
     renderTimelineNodes(state);
 
     // 3. Step 1: Remaining / This week range
-    const weekDays = getWeekDaysIST(data.server_now);
     const monDay = weekDays[0];
     const sunDay = weekDays[6];
     const weekRangeStr = `${formatShortDate(monDay.dateStr)} – ${formatShortDate(sunDay.dateStr)}`;
     const weekSubtext = t('driver.this_week_range', 'This week ({range})', { range: weekRangeStr });
 
-    const closedUnpaidDates = (data.fees || [])
+    const closedUnpaidDates = fees
         .filter(f => (f.remaining_paise || 0) > 0 && !f.is_current_day && isDayClosedIST(f.serviceDate, data.server_now))
         .map(f => f.serviceDate)
         .filter(Boolean)
@@ -388,13 +423,13 @@ function renderPaymentPage(data) {
     renderStep2(state, totalAmount, overdueAmount, baseFee, data);
 
     // 5. Step 3: Payment verified
-    renderStep3(state, data);
+    renderStep3(state, data, latestApproved);
 
     // 6. Render Unified Payment Details (shown on ALL states)
-    renderUnifiedPaymentDetails(data, weekDays);
+    renderUnifiedPaymentDetails(data, weekDays, state);
 
     // 7. Render Recent Payments
-    renderRecentPayments(data.history || []);
+    renderRecentPayments(history);
 }
 
 function renderStatusBanner(state, totalAmount, activeSub, pauseMessage) {
@@ -418,8 +453,8 @@ function renderStatusBanner(state, totalAmount, activeSub, pauseMessage) {
                 <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
         `;
-        bannerTitleEl.innerText = t('driver.no_payment_due_title', 'No payment due');
-        bannerDescEl.innerText = t('driver.no_payment_due_sub', "You have no outstanding fees. You're all clear to drive.");
+        bannerTitleEl.innerText = t('driver.no_payment_needed_title', 'No payment needed so far');
+        bannerDescEl.innerText = t('driver.no_payment_needed_sub', "You have no service fees due for this week yet. Keep driving!");
     } else if (state === 'submitted') {
         bannerEl.classList.add('submitted');
         bannerIconWrapEl.innerHTML = `
@@ -442,6 +477,17 @@ function renderStatusBanner(state, totalAmount, activeSub, pauseMessage) {
         bannerTitleEl.innerText = t('driver.status_declined_title', 'Payment declined');
         const reasonPart = activeSub?.declineReason ? ` [${t('driver.decline_reason_tag', 'Reason: {reason}', { reason: activeSub.declineReason })}]` : '';
         bannerDescEl.innerText = `${t('driver.status_declined_desc', 'Your previous payment could not be verified. Please make the payment again.')}${reasonPart}`;
+    } else if (state === 'overdue') {
+        bannerEl.classList.add('declined');
+        bannerIconWrapEl.innerHTML = `
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+        `;
+        bannerTitleEl.innerText = t('driver.status_overdue_title', 'Payment overdue — action required');
+        bannerDescEl.innerText = t('driver.status_overdue_desc', 'Your pending service fee is past the due deadline. Please complete payment to continue receiving ride requests.');
     } else if (state === 'paused') {
         bannerEl.classList.add('submitted');
         bannerIconWrapEl.innerHTML = `
@@ -451,7 +497,7 @@ function renderStatusBanner(state, totalAmount, activeSub, pauseMessage) {
                 <line x1="14" y1="15" x2="14" y2="9"></line>
             </svg>
         `;
-        bannerTitleEl.innerText = t('driver.payments_paused_title', 'Weekly Payments Paused');
+        bannerTitleEl.innerText = t('driver.payments_paused_title', 'Platform Fees Paused');
         bannerDescEl.innerText = pauseMessage;
     } else {
         // DUE state
@@ -463,7 +509,7 @@ function renderStatusBanner(state, totalAmount, activeSub, pauseMessage) {
             </svg>
         `;
         bannerTitleEl.innerText = t('driver.status_due_title', 'Payment due');
-        bannerDescEl.innerText = t('driver.status_due_desc', "Please complete this week's service fee.");
+        bannerDescEl.innerText = t('driver.status_due_desc', "Please complete your pending service fee.");
     }
 }
 
@@ -740,15 +786,19 @@ function renderStep2(state, totalAmount, overdueAmount, baseFee, data) {
     }
 }
 
-function renderStep3(state, activeSub) {
+function renderStep3(state, activeSub, latestApproved = null) {
     if (!step3Wrapper) return;
 
     if (state === 'approved') {
-        const paidTimeStr = activeSub?.verifiedAt ? formatFullDateTime(activeSub.verifiedAt) : (activeSub?.submittedAt ? formatFullDateTime(activeSub.submittedAt) : 'Recently confirmed');
+        const rawVerified = latestApproved?.verifiedAt || latestApproved?.submittedAt || activeSub?.verifiedAt || activeSub?.submittedAt || '';
+        const paidTimeStr = rawVerified ? formatFullDateTime(rawVerified) : '';
+        const subText = paidTimeStr
+            ? t('driver.verified_on_date', 'Verified on {date}', { date: paidTimeStr })
+            : t('driver.step_verified_done', 'All payments for this week are verified.');
         step3Wrapper.innerHTML = `
             <div class="fee-step-card green-bg">
                 <h4 class="fee-step-title">${t('driver.step_payment_verified', '3. Payment verified')}</h4>
-                <p class="fee-step-subtitle">${t('driver.paid_on', 'Paid on {date}', { date: paidTimeStr })}</p>
+                <p class="fee-step-subtitle">${subText}</p>
             </div>
         `;
     } else if (state === 'no_dues') {
@@ -771,14 +821,21 @@ function renderStep3(state, activeSub) {
 // -------------------------------------------------------------
 // Unified Payment Details Section (Mockup Matching)
 // -------------------------------------------------------------
-function renderUnifiedPaymentDetails(data, weekDays) {
+function renderUnifiedPaymentDetails(data, weekDays, state = 'due') {
     const listEl = document.getElementById('fee-week-days-list');
     const weekHeaderEl = document.getElementById('fee-week-range-header');
+    const detailsSummaryEl = document.getElementById('fee-payment-details-summary');
+    const detailsBody = document.getElementById('fee-payment-details-body');
+    const detailsChevron = document.getElementById('fee-payment-details-chevron');
     const summaryTotalPaid = document.getElementById('fee-summary-total-paid');
     const summaryUnderReviewRow = document.getElementById('fee-summary-under-review-row');
     const summaryUnderReviewLabel = document.getElementById('fee-summary-under-review-label');
     const summaryUnderReviewAmount = document.getElementById('fee-summary-under-review-amount');
     const summaryRemaining = document.getElementById('fee-summary-remaining');
+    const earlierOverdueRow = document.getElementById('fee-summary-earlier-overdue-row');
+    const earlierOverdueAmount = document.getElementById('fee-summary-earlier-overdue-amount');
+    const totalPayableRow = document.getElementById('fee-summary-total-payable-row');
+    const totalPayableAmount = document.getElementById('fee-summary-total-payable-amount');
     const lastVerifiedCard = document.getElementById('fee-last-verified-card');
     const lastVerifiedText = document.getElementById('fee-last-verified-text');
     const underReviewCard = document.getElementById('fee-under-review-card');
@@ -794,12 +851,42 @@ function renderUnifiedPaymentDetails(data, weekDays) {
         weekHeaderEl.innerText = t('driver.this_week_range', 'This week ({range})', { range: weekRangeStr });
     }
 
+    const todayStr = getTodayISTDateStr(data.server_now);
+    const fees = Array.isArray(data?.fees) ? data.fees : [];
+    const weekDateSet = new Set(weekDays.map(w => w.dateStr));
+    const weekFees = fees.filter(f => f.serviceDate && weekDateSet.has(f.serviceDate));
+
+    // Auto-expand details when action is needed (unless user manually toggled it)
+    if (detailsBody && !userToggledDetailsPanel) {
+        const shouldExpand = state === 'due' || state === 'declined' || state === 'overdue' || state === 'submitted';
+        detailsBody.classList.toggle('d-none', !shouldExpand);
+        if (detailsChevron) {
+            detailsChevron.style.transform = shouldExpand ? 'rotate(180deg)' : 'rotate(0deg)';
+        }
+    }
+
+    // 1-line summary in header
+    const weekAccruedKm = weekFees.reduce((sum, f) => sum + Number(f.distance_km || 0), 0);
+    const weekAccruedPaise = weekFees.reduce((sum, f) => sum + Number(f.fee_paise || 0), 0);
+    if (detailsSummaryEl) {
+        if (weekAccruedKm > 0 || weekAccruedPaise > 0) {
+            detailsSummaryEl.innerText = t('driver.weekly_summary_line', '{km} km · ₹{amount} accrued this week', {
+                km: weekAccruedKm.toFixed(1),
+                amount: formatInr(weekAccruedPaise)
+            });
+            detailsSummaryEl.classList.remove('d-none');
+        } else {
+            detailsSummaryEl.classList.add('d-none');
+        }
+    }
+
     // 1. Generate 7 day rows
     let html = '';
-    const fees = Array.isArray(data?.fees) ? data.fees : [];
 
     weekDays.forEach(day => {
         const isClosed = isDayClosedIST(day.dateStr, data.server_now);
+        const isToday = day.dateStr === todayStr;
+        const isFuture = day.dateStr > todayStr;
         const dayLabel = formatDayWithDate(day);
         const fee = fees.find(f => f.serviceDate === day.dateStr);
 
@@ -809,15 +896,19 @@ function renderUnifiedPaymentDetails(data, weekDays) {
         let isClickable = false;
 
         if (!isClosed) {
-            // Not closed yet (e.g. today before 8PM or future days of week)
             if (fee && Number(fee.distance_km || 0) > 0) {
                 const distKm = typeof fee.distance_km === 'number' ? fee.distance_km.toFixed(1) : (fee.distance_km || '0.0');
                 distText = `${distKm} km`;
-                const feeInr = Math.round((fee.fee_paise || 0) / 100);
-                amountText = `₹${feeInr}`;
+                amountText = `₹${formatInr(fee.fee_paise || 0)}`;
                 isClickable = true;
             }
-            badgeHtml = `<span class="badge" style="background: #F1F5F9; color: #64748B; font-size: 0.74rem; font-weight: 600; border-radius: 9999px; padding: 4px 9px;">${t('driver.not_due_yet', 'Not due yet')}</span>`;
+            if (isToday) {
+                badgeHtml = `<span class="badge" style="background: #EFF6FF; color: #1D4ED8; font-size: 0.74rem; font-weight: 600; border-radius: 9999px; padding: 4px 9px;">${t('driver.today_in_progress', 'Today · In progress')}</span>`;
+            } else if (isFuture) {
+                badgeHtml = `<span class="badge" style="background: #F1F5F9; color: #64748B; font-size: 0.74rem; font-weight: 600; border-radius: 9999px; padding: 4px 9px;">${t('driver.upcoming_badge', 'Upcoming')}</span>`;
+            } else {
+                badgeHtml = `<span class="badge" style="background: #F1F5F9; color: #64748B; font-size: 0.74rem; font-weight: 600; border-radius: 9999px; padding: 4px 9px;">${t('driver.not_due_yet', 'Not due yet')}</span>`;
+            }
         } else if (fee) {
             const distKm = typeof fee.distance_km === 'number' ? fee.distance_km.toFixed(1) : (fee.distance_km || '0.0');
             distText = `${distKm} km`;
@@ -825,7 +916,6 @@ function renderUnifiedPaymentDetails(data, weekDays) {
 
             const isPaid = (fee.status || '').toUpperCase() === 'PAID' || ((fee.remaining_paise || 0) === 0 && (fee.review_paise || 0) === 0 && (fee.paid_paise || 0) > 0);
             const isUnderReview = (fee.status || '').toUpperCase() === 'UNDER_REVIEW' || (fee.review_paise || 0) > 0;
-            const feeInr = Math.round((fee.fee_paise || 0) / 100);
 
             if (isPaid) {
                 badgeHtml = `
@@ -836,7 +926,7 @@ function renderUnifiedPaymentDetails(data, weekDays) {
                         ${t('driver.paid_badge', 'Paid')}
                     </span>
                 `;
-                amountText = `₹${feeInr}`;
+                amountText = `₹${formatInr(fee.fee_paise || 0)}`;
             } else if (isUnderReview) {
                 badgeHtml = `
                     <span class="badge" style="background: #FEF3C7; color: #B45309; font-size: 0.74rem; font-weight: 700; border-radius: 9999px; padding: 4px 9px; display: inline-flex; align-items: center; gap: 4px;">
@@ -847,15 +937,14 @@ function renderUnifiedPaymentDetails(data, weekDays) {
                         ${t('driver.under_review_badge', 'Under review')}
                     </span>
                 `;
-                amountText = `₹${feeInr}`;
+                amountText = `₹${formatInr(fee.fee_paise || 0)}`;
             } else {
-                const remInr = Math.round((fee.remaining_paise || 0) / 100);
                 badgeHtml = `
                     <span class="badge" style="background: #FEE2E2; color: #B91C1C; font-size: 0.74rem; font-weight: 700; border-radius: 9999px; padding: 4px 9px;">
                         ${t('driver.unpaid_badge', 'Unpaid')}
                     </span>
                 `;
-                amountText = `₹${remInr}`;
+                amountText = `₹${formatInr(fee.remaining_paise || 0)}`;
             }
         } else {
             // Closed with 0 km
@@ -886,7 +975,6 @@ function renderUnifiedPaymentDetails(data, weekDays) {
     });
 
     // Also include any unpaid or under-review fees from earlier weeks so drivers can inspect & verify overdue days
-    const weekDateSet = new Set(weekDays.map(w => w.dateStr));
     const earlierActiveFees = fees.filter(f => f.serviceDate && !weekDateSet.has(f.serviceDate) && ((f.remaining_paise || 0) > 0 || (f.review_paise || 0) > 0));
     if (earlierActiveFees.length > 0) {
         html += `<div class="pt-3 pb-1 fw-bold text-danger small" style="font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em;">${t('driver.from_previous_week', 'From previous weeks')}</div>`;
@@ -929,28 +1017,37 @@ function renderUnifiedPaymentDetails(data, weekDays) {
         });
     });
 
-    // 2. Summary Rows
-    const totalPaidPaise = fees.reduce((sum, f) => sum + (f.paid_paise || 0), 0);
-    const totalPaidInr = (totalPaidPaise % 100 === 0) ? (totalPaidPaise / 100).toString() : (totalPaidPaise / 100).toFixed(2);
-    if (summaryTotalPaid) summaryTotalPaid.innerText = `₹${totalPaidInr}`;
+    // 2. Summary Rows (scoped strictly to THIS week)
+    const weekPaidPaise = weekFees.reduce((sum, f) => sum + (f.paid_paise || 0), 0);
+    if (summaryTotalPaid) summaryTotalPaid.innerText = `₹${formatInr(weekPaidPaise)}`;
 
-    const underReviewFees = fees.filter(f => (f.review_paise || 0) > 0 || (f.status || '').toUpperCase() === 'UNDER_REVIEW');
-    const underReviewTotalPaise = fees.reduce((sum, f) => sum + (f.review_paise || 0), 0);
-    if (underReviewTotalPaise > 0) {
+    const weekUnderReviewFees = weekFees.filter(f => (f.review_paise || 0) > 0 || (f.status || '').toUpperCase() === 'UNDER_REVIEW');
+    const weekUnderReviewPaise = weekFees.reduce((sum, f) => sum + (f.review_paise || 0), 0);
+    if (weekUnderReviewPaise > 0) {
         summaryUnderReviewRow?.classList.remove('d-none');
-        const count = underReviewFees.length;
+        const count = weekUnderReviewFees.length;
         const countKey = count === 1 ? 'driver.under_review_days_count' : 'driver.under_review_days_count_plural';
         const defaultText = count === 1 ? `Under review (1 day)` : `Under review (${count} days)`;
         if (summaryUnderReviewLabel) summaryUnderReviewLabel.innerText = t(countKey, defaultText, { days: count });
-        const urInr = (underReviewTotalPaise % 100 === 0) ? (underReviewTotalPaise / 100).toString() : (underReviewTotalPaise / 100).toFixed(2);
-        if (summaryUnderReviewAmount) summaryUnderReviewAmount.innerText = `₹${urInr}`;
+        if (summaryUnderReviewAmount) summaryUnderReviewAmount.innerText = `₹${formatInr(weekUnderReviewPaise)}`;
     } else {
         summaryUnderReviewRow?.classList.add('d-none');
     }
 
-    const totalRemainingPaise = fees.reduce((sum, f) => sum + (f.remaining_paise || 0), 0);
-    const remInr = (totalRemainingPaise % 100 === 0) ? (totalRemainingPaise / 100).toString() : (totalRemainingPaise / 100).toFixed(2);
-    if (summaryRemaining) summaryRemaining.innerText = `₹${remInr}`;
+    const weekRemainingPaise = weekFees.reduce((sum, f) => sum + (f.remaining_paise || 0), 0);
+    if (summaryRemaining) summaryRemaining.innerText = `₹${formatInr(weekRemainingPaise)}`;
+
+    // Separate row for overdue amounts from earlier weeks
+    const earlierRemainingPaise = earlierActiveFees.reduce((sum, f) => sum + (f.remaining_paise || 0), 0);
+    if (earlierRemainingPaise > 0) {
+        earlierOverdueRow?.classList.remove('d-none');
+        if (earlierOverdueAmount) earlierOverdueAmount.innerText = `₹${formatInr(earlierRemainingPaise)}`;
+        totalPayableRow?.classList.remove('d-none');
+        if (totalPayableAmount) totalPayableAmount.innerText = `₹${formatInr(weekRemainingPaise + earlierRemainingPaise)}`;
+    } else {
+        earlierOverdueRow?.classList.add('d-none');
+        totalPayableRow?.classList.add('d-none');
+    }
 
     // 3. Last Payment Verified Card
     const approvedHistory = (data.history || []).filter(h => h.status === 'approved');
@@ -963,10 +1060,10 @@ function renderUnifiedPaymentDetails(data, weekDays) {
         const fullDaysEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         const dayName = t(`driver.${fullDayKeys[dayIdx]}`, fullDaysEn[dayIdx]);
         const shortDate = formatShortDate(vDate.toISOString());
-        const amount = Math.round(latest.amount || 0);
+        const amount = formatInr(Math.round(Number(latest.amount || 0) * 100));
 
         if (lastVerifiedText) {
-            lastVerifiedText.innerText = t('driver.last_payment_verified_desc', 'Your payment for {day}, {date} (₹{amount}) has been verified.', {
+            lastVerifiedText.innerText = t('driver.last_payment_verified_on', '₹{amount} verified on {day}, {date}.', {
                 day: dayName,
                 date: shortDate,
                 amount: amount
@@ -1025,7 +1122,7 @@ function renderRecentPayments(history) {
 
     const approvedHistory = (Array.isArray(history) ? history : []).filter(h => h.status === 'approved');
     if (!approvedHistory.length) {
-        listEl.innerHTML = `<p class="small text-muted mb-0">No past verified payments recorded.</p>`;
+        listEl.innerHTML = `<p class="small text-muted mb-0">${t('driver.no_recent_payments', 'No payments made yet.')}</p>`;
     } else {
         listEl.innerHTML = approvedHistory.slice(0, 3).map(item => {
             const itemDate = item.verifiedAt ? formatShortDate(item.verifiedAt) : (item.submittedAt ? formatShortDate(item.submittedAt) : '');
@@ -1033,10 +1130,10 @@ function renderRecentPayments(history) {
                 <div class="fee-recent-item">
                     <div>
                         <div class="fee-recent-item-dates">${item.weekLabel || item.weekId}</div>
-                        <div class="fee-recent-item-amount">₹${item.amount || 0}</div>
+                        <div class="fee-recent-item-amount">₹${formatInr(Math.round(Number(item.amount || 0) * 100))}</div>
                     </div>
                     <div class="text-end">
-                        <span class="fee-recent-item-badge">Paid</span>
+                        <span class="fee-recent-item-badge">${t('driver.paid_badge', 'Paid')}</span>
                         <div class="small text-muted mt-1" style="font-size: 0.72rem;">${itemDate}</div>
                     </div>
                 </div>
@@ -1570,6 +1667,17 @@ function setupEventListeners() {
 
     screenshotFileInput?.addEventListener('change', handleScreenshotSelected);
 
+    // Manual refresh button in topbar
+    const refreshBtn = document.getElementById('fee-refresh-btn');
+    const refreshIcon = document.getElementById('fee-refresh-icon');
+    refreshBtn?.addEventListener('click', async () => {
+        if (refreshIcon) refreshIcon.style.transform = 'rotate(360deg)';
+        await fetchPaymentStatus();
+        setTimeout(() => {
+            if (refreshIcon) refreshIcon.style.transform = 'rotate(0deg)';
+        }, 350);
+    });
+
     // Toggle Unified Payment details
     const detailsToggle = document.getElementById('fee-payment-details-toggle');
     const detailsBody = document.getElementById('fee-payment-details-body');
@@ -1577,6 +1685,7 @@ function setupEventListeners() {
     if (detailsToggle && detailsBody && !detailsToggle.dataset.bound) {
         detailsToggle.dataset.bound = 'true';
         detailsToggle.addEventListener('click', () => {
+            userToggledDetailsPanel = true;
             const isHidden = detailsBody.classList.contains('d-none');
             detailsBody.classList.toggle('d-none', !isHidden);
             if (detailsChevron) {
