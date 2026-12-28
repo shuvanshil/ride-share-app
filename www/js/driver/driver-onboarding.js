@@ -911,7 +911,7 @@ function startDriverPresenceTracking() {
 
     stopPresenceTracking({ keepNative: true });
     ensureNativeDriverForegroundTracking();
-    acquireWakeLock(); so the driver is visible on map immediately
+    acquireWakeLock(); // so the driver is visible on map immediately
     const cachedPos = readCachedDriverLocation();
     const now = Date.now();
     if (cachedPos && isDriverDutyOnline() && (now - (lastPresenceWriteAt || 0) > 4000)) {
