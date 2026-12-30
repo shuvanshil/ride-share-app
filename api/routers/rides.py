@@ -2464,6 +2464,14 @@ def transition_driver_ride(
                 )
             except Exception as rec_err:
                 logger.warning("Failed to reconcile ride subsidies on terminal transition %s: %s", clean_ride_id, rec_err)
+                report_backend_failure(
+                    service="rides",
+                    operation="reconcile_ride_subsidies",
+                    error=rec_err,
+                    severity="HIGH",
+                    resource_id=clean_ride_id,
+                    recommended_action="Reconcile wallet/coupon subsidy state for this terminal ride.",
+                )
         if action == "arrive":
             p_id = str(result.get("passenger_id") or result.get("passengerId") or "")
             d_name = str(profile.get("name") or "Driver")

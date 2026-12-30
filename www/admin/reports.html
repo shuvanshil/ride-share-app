@@ -2858,7 +2858,7 @@
                         <i class="ti ti-trash"></i> Delete Report
                     </button>
                     <div class="d-flex gap-2">
-                        <button type="button" class="btn btn-outline-secondary" onclick="document.getElementById('admin-report-detail-modal').classList.add('d-none')">Close</button>
+                        <button type="button" class="btn btn-outline-secondary" onclick="const m=document.getElementById('admin-report-detail-modal');if(m){m.classList.add('d-none');m.classList.remove('show');m.style.display='none';document.body.classList.remove('modal-open');}">Close</button>
                         <button type="button" id="report-detail-resolve-btn" class="btn btn-success d-flex align-items-center gap-1">
                             <i class="ti ti-check"></i> Mark as Resolved
                         </button>

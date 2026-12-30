@@ -472,15 +472,20 @@ async def google_reverse_geocode(request: Request, lat: Optional[str] = Query(No
     except ApiError:
         raise
     except Exception as error:  # noqa: BLE001
+        err_name = type(error).__name__
+        err_detail = str(error).strip() or f"{err_name} while calling Google Geocoding API"
+        is_timeout = "Timeout" in err_name or "ConnectError" in err_name
         report_backend_failure(
             service="google",
             operation="google_reverse_geocode",
             error=error,
+            error_message=err_detail,
             severity="MEDIUM",
             endpoint="/api/google-reverse-geocode",
-            recommended_action="Check Google Geocoding API response and server key.",
+            error_code="504" if is_timeout else "500",
+            recommended_action="Check Google Geocoding API latency/connectivity, quota, and server key.",
         )
-        raise ApiError("Google reverse geocode failed", 500)
+        raise ApiError("Google reverse geocode timed out" if is_timeout else "Google reverse geocode failed", 504 if is_timeout else 500)
 
 
 # ---------------------------------------------------------------------------

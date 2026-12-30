@@ -250,12 +250,19 @@ function renderReportsTable() {
         return;
     }
 
+    const esc = (v) => String(v ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
     const rowsHtml = reports
         .map((r) => {
-            const fid = r.failureId || r.id;
-            const isSelected = reportsState.selectedIds.has(fid);
+            const fid = esc(r.failureId || r.id);
+            const isSelected = reportsState.selectedIds.has(r.failureId || r.id);
             const isResolved = (r.status || "").toLowerCase() === "resolved";
-            const occCount = r.occurrenceCount || 1;
+            const occCount = Number(r.occurrenceCount || 1);
 
             return `
             <tr class="${isSelected ? "table-active" : ""}" data-failure-id="${fid}">
@@ -266,19 +273,19 @@ function renderReportsTable() {
                     ${getSeverityBadge(r.severity)}
                 </td>
                 <td>
-                    <div class="fw-bold text-dark text-truncate" style="max-width: 200px;" title="${r.service || ""} -> ${r.operation || ""}">
-                        ${r.service || "--"}&nbsp;<span class="text-secondary">/</span>&nbsp;${r.operation || "--"}
+                    <div class="fw-bold text-dark text-truncate" style="max-width: 200px;" title="${esc(r.service || "")} -> ${esc(r.operation || "")}">
+                        ${esc(r.service || "--")}&nbsp;<span class="text-secondary">/</span>&nbsp;${esc(r.operation || "--")}
                     </div>
                     <div class="small text-secondary font-monospace text-truncate" style="max-width: 200px;">
-                        ${r.endpoint || (r.actorType ? `Actor: ${r.actorType}` : "")}
+                        ${esc(r.endpoint || (r.actorType ? `Actor: ${r.actorType}` : ""))}
                     </div>
                 </td>
                 <td>
-                    <div class="fw-semibold text-danger text-truncate" style="max-width: 300px;" title="${r.errorMessage || r.errorType || ""}">
-                        ${r.errorType || "Error"}: ${r.errorMessage || "--"}
+                    <div class="fw-semibold text-danger text-truncate" style="max-width: 300px;" title="${esc(r.errorMessage || r.errorType || "")}">
+                        ${esc(r.errorType || "Error")}: ${esc(r.errorMessage || "--")}
                     </div>
                     <div class="small text-secondary text-truncate" style="max-width: 300px;">
-                        ${r.recommendedAction || "Inspect logs"}
+                        ${esc(r.recommendedAction || "Inspect logs")}
                     </div>
                 </td>
                 <td>
@@ -397,35 +404,43 @@ function openReportDetail(failureId) {
 
     reportsState.currentReport = report;
     const isResolved = (report.status || "").toLowerCase() === "resolved";
+    const setText = (id, value) => {
+        const el = $(id);
+        if (el) el.textContent = value;
+    };
+    const setHtml = (id, value) => {
+        const el = $(id);
+        if (el) el.innerHTML = value;
+    };
 
-    $("report-modal-failure-id").textContent = report.failureId || report.id;
-    $("report-modal-fingerprint").textContent = report.fingerprint || "--";
-    $("report-modal-severity").innerHTML = getSeverityBadge(report.severity);
-    $("report-modal-status").innerHTML = getStatusBadge(report.status);
-    $("report-modal-occurrences").textContent = report.occurrenceCount || 1;
-    $("report-modal-environment").textContent = report.environment || "production";
-    $("report-modal-first-seen").textContent = formatDate(report.firstSeenAt || report.timestamp);
-    $("report-modal-last-seen").textContent = formatDate(report.lastSeenAt || report.timestamp);
+    setText("report-modal-failure-id", report.failureId || report.id);
+    setText("report-modal-fingerprint", report.fingerprint || "--");
+    setHtml("report-modal-severity", getSeverityBadge(report.severity));
+    setHtml("report-modal-status", getStatusBadge(report.status));
+    setText("report-modal-occurrences", report.occurrenceCount || 1);
+    setText("report-modal-environment", report.environment || "production");
+    setText("report-modal-first-seen", formatDate(report.firstSeenAt || report.timestamp));
+    setText("report-modal-last-seen", formatDate(report.lastSeenAt || report.timestamp));
 
-    $("report-modal-service").textContent = report.service || "--";
-    $("report-modal-operation").textContent = report.operation || "--";
-    $("report-modal-endpoint").textContent = report.endpoint || "--";
-    $("report-modal-actor").textContent = report.actorType ? `${report.actorType} (${report.actorId || "anon"})` : "--";
-    $("report-modal-resource").textContent = report.resourceId || "--";
+    setText("report-modal-service", report.service || "--");
+    setText("report-modal-operation", report.operation || "--");
+    setText("report-modal-endpoint", report.endpoint || "--");
+    setText("report-modal-actor", report.actorType ? `${report.actorType} (${report.actorId || "anon"})` : "--");
+    setText("report-modal-resource", report.resourceId || "--");
 
-    $("report-modal-error-type").textContent = report.errorType || "Error";
-    $("report-modal-error-code").textContent = report.errorCode || "500";
-    $("report-modal-error-message").textContent = report.errorMessage || "--";
-    $("report-modal-recommended-action").textContent = report.recommendedAction || "Inspect server error logs and state machine transitions.";
+    setText("report-modal-error-type", report.errorType || "Error");
+    setText("report-modal-error-code", report.errorCode || "500");
+    setText("report-modal-error-message", report.errorMessage || `${report.errorType || "Error"} (no message recorded)`);
+    setText("report-modal-recommended-action", report.recommendedAction || "Inspect server error logs and state machine transitions.");
 
     // Context formatting
     const contextEl = $("report-modal-context");
     if (contextEl) {
         if (report.context && Object.keys(report.context).length > 0) {
             contextEl.textContent = JSON.stringify(report.context, null, 2);
-            $("report-modal-context-wrap").classList.remove("d-none");
+            $("report-modal-context-wrap")?.classList.remove("d-none");
         } else {
-            $("report-modal-context-wrap").classList.add("d-none");
+            $("report-modal-context-wrap")?.classList.add("d-none");
         }
     }
 
@@ -434,9 +449,9 @@ function openReportDetail(failureId) {
     if (stackEl) {
         if (report.stackTrace) {
             stackEl.textContent = report.stackTrace;
-            $("report-modal-stack-wrap").classList.remove("d-none");
+            $("report-modal-stack-wrap")?.classList.remove("d-none");
         } else {
-            $("report-modal-stack-wrap").classList.add("d-none");
+            $("report-modal-stack-wrap")?.classList.add("d-none");
         }
     }
 
@@ -462,6 +477,8 @@ function openReportDetail(failureId) {
     if (modal) {
         modal.classList.remove("d-none");
         modal.classList.add("show");
+        modal.style.display = "block";
+        document.body.classList.add("modal-open");
     }
 }
 
@@ -470,6 +487,8 @@ function closeReportModal() {
     if (modal) {
         modal.classList.add("d-none");
         modal.classList.remove("show");
+        modal.style.display = "none";
+        document.body.classList.remove("modal-open");
     }
     reportsState.currentReport = null;
 }

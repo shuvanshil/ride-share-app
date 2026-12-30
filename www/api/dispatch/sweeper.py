@@ -69,6 +69,17 @@ def sweep_stale_drivers(db: Any, now: float) -> int:
                 demoted += 1
     except Exception as exc:
         print(f"Sweep stale drivers error: {exc}", file=sys.stderr)
+        try:
+            from ..core.failures import report_backend_failure
+            report_backend_failure(
+                service="dispatch_sweeper",
+                operation="sweep_stale_drivers",
+                error=exc,
+                severity="MEDIUM",
+                recommended_action="Check dispatchDAP Firestore query indexes and permissions.",
+            )
+        except Exception:
+            pass
     return demoted
 
 
