@@ -9,6 +9,16 @@ let cachedDriversList = [];
 let cachedDistanceReviews = [];
 let currentDistReviewAction = null;
 
+function escHtml(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[c]));
+}
+
 async function withButtonSpinner(btn, actionFn) {
     if (!btn) return actionFn();
     const originalHtml = btn.innerHTML;
