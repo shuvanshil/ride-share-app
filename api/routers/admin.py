@@ -5352,6 +5352,17 @@ def list_distance_reviews(
         except Exception:
             items, next_cursor = _paginate(base, cursor, limit, "distanceReviews")
 
+    # Enrich each review with real driver name & phone so the admin UI doesn't show raw UIDs
+    review_driver_ids = {str(item.get("driverId") or "").strip() for item in items if item.get("driverId")}
+    if review_driver_ids:
+        drv_map = _batch_get_users(db, review_driver_ids)
+        for item in items:
+            d_uid = str(item.get("driverId") or "").strip()
+            drv_doc = drv_map.get(d_uid) or {}
+            if drv_doc:
+                item["driverName"] = drv_doc.get("name") or drv_doc.get("displayName") or d_uid
+                item["driverPhone"] = drv_doc.get("phone") or drv_doc.get("phoneNumber") or ""
+
     return {
         "ok": True,
         "reviews": items,

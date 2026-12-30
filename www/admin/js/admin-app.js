@@ -3205,6 +3205,8 @@ async function loadHistory(reset) {
     }
 }
 
+window.adminOpenRideDrawer = openRideDrawer;
+
 async function openRideDrawer(ride) {
     showReadOnlyDrawer(
         "Ride Details",

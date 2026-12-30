@@ -284,8 +284,9 @@ export async function openEditNoticeModal(noticeId) {
         $("notice-driver-description-input").value = n.driverDescription || "";
         $("notice-driver-callout-input").value = n.driverCallout || "";
 
-        if (n.audience === "passengers") {
+        if (n.audience !== "both") {
             $("notice-driver-toggle-wrap")?.classList.add("d-none");
+            $("notice-driver-content-switch").checked = false;
             $("notice-driver-fields-wrap")?.classList.add("d-none");
         } else {
             $("notice-driver-toggle-wrap")?.classList.remove("d-none");
@@ -325,9 +326,10 @@ export function initGlobalNoticesAdminEvents() {
     $("notice-audience-select")?.addEventListener("change", (e) => {
         const val = e.target.value;
         const driverToggleWrap = $("notice-driver-toggle-wrap");
-        if (val === "passengers") {
+        if (val !== "both") {
             driverToggleWrap?.classList.add("d-none");
-            $("notice-driver-content-switch").checked = false;
+            const sw = $("notice-driver-content-switch");
+            if (sw) sw.checked = false;
             $("notice-driver-fields-wrap")?.classList.add("d-none");
         } else {
             driverToggleWrap?.classList.remove("d-none");

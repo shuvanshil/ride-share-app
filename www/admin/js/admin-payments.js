@@ -681,8 +681,16 @@ export function renderDistanceReviewsTable() {
         if (searchVal) {
             const rideId = (r.rideId || r.id || '').toLowerCase();
             const driverId = (r.driverId || '').toLowerCase();
+            const driverName = (r.driverName || '').toLowerCase();
+            const driverPhone = (r.driverPhone || '').toLowerCase();
             const dayKey = (r.dayKey || '').toLowerCase();
-            if (!rideId.includes(searchVal) && !driverId.includes(searchVal) && !dayKey.includes(searchVal)) {
+            if (
+                !rideId.includes(searchVal) &&
+                !driverId.includes(searchVal) &&
+                !driverName.includes(searchVal) &&
+                !driverPhone.includes(searchVal) &&
+                !dayKey.includes(searchVal)
+            ) {
                 return false;
             }
         }
@@ -741,14 +749,30 @@ export function renderDistanceReviewsTable() {
             `;
         }
 
+        const createdLabel = (() => {
+            if (!r.created_at) return (r.dayKey || '--');
+            try {
+                const d = new Date(r.created_at);
+                if (Number.isNaN(d.getTime())) return (r.dayKey || String(r.created_at));
+                return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
+            } catch (_) {
+                return (r.dayKey || '--');
+            }
+        })();
+        const driverDisplayName = r.driverName || r.driverId || 'Driver';
+        const driverSub = r.driverPhone ? r.driverPhone : (r.driverName ? r.driverId : '');
+
         return `
             <tr>
                 <td>
-                    <strong class="text-dark font-monospace">${r.rideId}</strong><br>
-                    <small class="text-secondary"><i class="ti ti-calendar me-1"></i>${r.dayKey || '--'}</small>
+                    <div class="fw-semibold text-dark small"><i class="ti ti-calendar me-1 text-secondary"></i>${escHtml(createdLabel)}</div>
+                    <button type="button" class="btn btn-link p-0 font-monospace small text-primary text-decoration-underline btn-open-dist-ride" data-ride-id="${escHtml(r.rideId)}" title="Open Ride Details">
+                        ${escHtml(r.rideId)}
+                    </button>
                 </td>
                 <td>
-                    <span class="font-monospace small text-primary">${r.driverId}</span>
+                    <div class="fw-semibold text-dark">${escHtml(driverDisplayName)}</div>
+                    ${driverSub ? `<div class="small text-secondary font-monospace">${escHtml(driverSub)}</div>` : ''}
                 </td>
                 <td>
                     <span class="fw-bold">${plannedKm.toFixed(2)} km</span>
@@ -773,8 +797,8 @@ export function renderDistanceReviewsTable() {
                 <table class="table table-vcenter card-table table-striped table-hover m-0">
                     <thead>
                         <tr>
-                            <th>Ride &amp; Service Day</th>
-                            <th>Driver UID</th>
+                            <th>Date, Time &amp; Ride ID</th>
+                            <th>Driver</th>
                             <th>Estimated Distance</th>
                             <th>Counter Distance</th>
                             <th>Disparity</th>
@@ -789,6 +813,16 @@ export function renderDistanceReviewsTable() {
             </div>
         </div>
     `;
+
+    // Bind clickable Ride ID links to open the Ride Details sidebar
+    container.querySelectorAll('.btn-open-dist-ride').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const rideId = btn.dataset.rideId;
+            if (rideId && typeof window.adminOpenRideDrawer === 'function') {
+                window.adminOpenRideDrawer({ id: rideId });
+            }
+        });
+    });
 
     // Bind action buttons
     container.querySelectorAll('.btn-dist-action').forEach(btn => {
@@ -1006,6 +1040,44 @@ function formatInrAmount(paise) {
     return Number.isInteger(inr) ? `₹${inr}` : `₹${inr.toFixed(2)}`;
 }
 
+function ensureSelectSearchInput(selectEl, inputId, placeholder, onFilter) {
+    if (!selectEl || !selectEl.parentElement) return null;
+    let searchInput = document.getElementById(inputId);
+    if (!searchInput) {
+        searchInput = document.createElement('input');
+        searchInput.type = 'search';
+        searchInput.id = inputId;
+        searchInput.className = 'form-control form-control-sm mb-2';
+        searchInput.placeholder = placeholder;
+        searchInput.autocomplete = 'off';
+        selectEl.parentElement.insertBefore(searchInput, selectEl);
+    }
+    searchInput.oninput = () => onFilter(searchInput.value.trim().toLowerCase());
+    return searchInput;
+}
+
+function renderManualPayDriverOptions(select, filterQuery = '') {
+    const q = (filterQuery || '').trim().toLowerCase();
+    const list = cachedDriversList.filter(d => {
+        if (!q) return true;
+        const name = (d.name || d.displayName || '').toLowerCase();
+        const phone = (d.phone || d.phoneNumber || '').toLowerCase();
+        const uid = (d.uid || d.id || '').toLowerCase();
+        return name.includes(q) || phone.includes(q) || uid.includes(q);
+    });
+    const currentVal = select.value;
+    if (!list.length) {
+        select.innerHTML = '<option value="">No matching drivers found</option>';
+        return;
+    }
+    select.innerHTML = '<option value="">Select a driver...</option>' + list.map(d => {
+        const name = d.name || d.displayName || 'Driver';
+        const phone = d.phone || d.phoneNumber || '';
+        const uid = d.uid || d.id;
+        return `<option value="${escHtml(uid)}" ${uid === currentVal ? 'selected' : ''}>${escHtml(name)} (${escHtml(phone)})</option>`;
+    }).join('');
+}
+
 async function fetchDriversList() {
     const select = document.getElementById('manual-pay-driver-select');
     if (!select) return;
@@ -1020,12 +1092,14 @@ async function fetchDriversList() {
             return;
         }
 
-        select.innerHTML = '<option value="">Select a driver...</option>' + cachedDriversList.map(d => {
-            const name = d.name || d.displayName || 'Driver';
-            const phone = d.phone || d.phoneNumber || '';
-            const uid = d.uid || d.id;
-            return `<option value="${uid}">${name} (${phone})</option>`;
-        }).join('');
+        const searchEl = ensureSelectSearchInput(
+            select,
+            'manual-pay-driver-search',
+            'Search driver by name or mobile number...',
+            (q) => renderManualPayDriverOptions(select, q)
+        );
+        if (searchEl) searchEl.value = '';
+        renderManualPayDriverOptions(select, '');
 
         if (!select.dataset.boundChange) {
             select.dataset.boundChange = 'true';
@@ -1681,6 +1755,34 @@ function renderPassengerWalletsTable() {
     });
 }
 
+function renderGrantCreditPassengerOptions(select, filterQuery = '', preselectedUserId = '') {
+    const q = (filterQuery || '').trim().toLowerCase();
+    const list = cachedPassengerWallets.filter(p => {
+        if (!q) return true;
+        const name = (p.name || '').toLowerCase();
+        const phone = (p.phone || '').toLowerCase();
+        const email = (p.email || '').toLowerCase();
+        const uid = (p.userId || p.passengerId || '').toLowerCase();
+        return name.includes(q) || phone.includes(q) || email.includes(q) || uid.includes(q);
+    });
+    const currentVal = preselectedUserId || select.value;
+    if (!list.length) {
+        select.innerHTML = `<option value="">No matching passengers found</option>`;
+        return;
+    }
+    select.innerHTML = `
+        <option value="">Select a passenger...</option>
+        ${list.map(p => {
+            const uid = p.userId || p.passengerId || '';
+            return `
+                <option value="${escHtml(uid)}" ${uid === currentVal ? 'selected' : ''}>
+                    ${escHtml(p.name || 'Passenger')} (${escHtml(p.phone || p.email || uid)}) · Balance: ₹${p.balance || 0}
+                </option>
+            `;
+        }).join('')}
+    `;
+}
+
 async function openGrantCreditModal(preselectedUserId = '') {
     const modal = document.getElementById('admin-grant-credit-modal');
     const select = document.getElementById('grant-credit-passenger-select');
@@ -1702,18 +1804,16 @@ async function openGrantCreditModal(preselectedUserId = '') {
             cachedPassengerWallets = data.passengers || [];
         }
 
-        select.innerHTML = `
-            <option value="">Select a passenger...</option>
-            ${cachedPassengerWallets.map(p => {
-                const uid = p.userId || p.passengerId || '';
-                return `
-                    <option value="${uid}" ${uid === preselectedUserId ? 'selected' : ''}>
-                        ${p.name || 'Passenger'} (${p.phone || p.email || uid}) · Balance: ₹${p.balance || 0}
-                    </option>
-                `;
-            }).join('')}
-        `;
-        if (amountInput) setTimeout(() => amountInput.focus(), 100);
+        const searchEl = ensureSelectSearchInput(
+            select,
+            'grant-credit-passenger-search',
+            'Search passenger by name or mobile number...',
+            (q) => renderGrantCreditPassengerOptions(select, q, '')
+        );
+        if (searchEl) searchEl.value = '';
+        renderGrantCreditPassengerOptions(select, '', preselectedUserId);
+        if (searchEl && !preselectedUserId) setTimeout(() => searchEl.focus(), 100);
+        else if (amountInput) setTimeout(() => amountInput.focus(), 100);
     } catch (e) {
         console.error("Error populating passengers:", e);
     }
