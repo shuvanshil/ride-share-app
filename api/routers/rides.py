@@ -1429,26 +1429,47 @@ def check_driver_available_for_pickup(
     excluded = excluded_driver_ids or set()
     now_ts = datetime.now(timezone.utc).timestamp()
 
+    def _is_user_truly_available(driver_id: str) -> bool:
+        """Double-check users/{driverId} so stale DAP/driverPresence docs never trigger false alerts."""
+        try:
+            u_snap = db.collection("users").document(driver_id).get()
+            if not u_snap or not getattr(u_snap, "exists", False):
+                return False
+            u_val = u_snap.to_dict() or {}
+            if u_val.get("verificationStatus") != "approved":
+                return False
+            avail = str(u_val.get("driverAvailability") or "").strip().lower()
+            if avail not in ("searching", "online"):
+                return False
+            if u_val.get("desiredAvailability") == "offline":
+                return False
+            return True
+        except Exception:
+            return False
+
     # 1. First check DAP (Dispatch Available Pool)
     try:
         from ..dispatch.config import COLLECTION_DAP, DRIVER_STALE_TIMEOUT_SEC
+        max_dap_age = max(DRIVER_STALE_TIMEOUT_SEC, 180)
         stream = db.collection(COLLECTION_DAP).where("state", "in", ["IDLE", "SHARE_OPEN"]).stream()
         for doc in stream:
             if doc.id in excluded:
                 continue
             d_val = doc.to_dict() or {}
             last_seen = _timestamp_seconds(d_val.get("last_seen_at") or d_val.get("updated_at"))
-            if last_seen is not None and (now_ts - last_seen) > max(DRIVER_STALE_TIMEOUT_SEC, 180):
+            if last_seen is None or (now_ts - last_seen) > max_dap_age:
                 continue
             d_veh = str(d_val.get("vehicle_type") or "auto").strip().lower()
-            if req_veh != "any" and req_veh != d_veh and req_veh != "share":
+            if req_veh == "share" and d_veh != "auto":
+                continue
+            if req_veh not in ("any", "share") and req_veh != d_veh:
                 continue
             d_loc = d_val.get("loc") or {}
             d_lat = d_loc.get("lat")
             d_lng = d_loc.get("lng")
             if d_lat is not None and d_lng is not None:
                 dist = _haversine_km(float(d_lat), float(d_lng), pickup_lat, pickup_lng)
-                if dist <= search_radius_km:
+                if dist <= search_radius_km and _is_user_truly_available(doc.id):
                     return {"driverId": doc.id, "distanceKm": dist, "vehicleType": d_veh}
     except Exception as exc:
         logger.debug("DAP check error in check_driver_available_for_pickup: %s", exc)
@@ -1463,17 +1484,19 @@ def check_driver_available_for_pickup(
             if dp_val.get("isConnected") is False or dp_val.get("desiredAvailability") == "offline":
                 continue
             dp_last_seen = _timestamp_seconds(dp_val.get("lastLocationAt") or dp_val.get("lastSeenAt") or dp_val.get("updatedAt"))
-            if dp_last_seen is not None and (now_ts - dp_last_seen) > DRIVER_LOCATION_VISIBLE_SECONDS:
+            if dp_last_seen is None or (now_ts - dp_last_seen) > DRIVER_LOCATION_VISIBLE_SECONDS:
                 continue
             dp_loc = dp_val.get("driverLocation") or {}
             dp_lat = dp_loc.get("lat")
             dp_lng = dp_loc.get("lng")
             if dp_lat is not None and dp_lng is not None:
                 dp_veh = str(dp_val.get("vehicle_type") or dp_val.get("vehicleType") or "auto").strip().lower()
-                if req_veh != "any" and req_veh != dp_veh and req_veh != "share":
+                if req_veh == "share" and dp_veh != "auto":
+                    continue
+                if req_veh not in ("any", "share") and req_veh != dp_veh:
                     continue
                 dist = _haversine_km(float(dp_lat), float(dp_lng), pickup_lat, pickup_lng)
-                if dist <= search_radius_km:
+                if dist <= search_radius_km and _is_user_truly_available(dp_doc.id):
                     return {"driverId": dp_doc.id, "distanceKm": dist, "vehicleType": dp_veh}
     except Exception as exc:
         logger.debug("driverPresence check error in check_driver_available_for_pickup: %s", exc)

@@ -275,17 +275,26 @@ def test_sweep_notify_me_fallback_and_deeplink_url():
     mock_db.collection("dispatchNotifyMe").where.return_value.stream.return_value = [notify_doc]
     mock_db.collection("dispatchDAP").where.return_value.stream.return_value = []
 
-    # driverPresence has an active driver 1km away
+    # driverPresence has an active fresh driver 1km away
     dp_driver = FakeDoc(
         exists=True,
         data={
             "driverAvailability": "searching",
             "driverLocation": {"lat": 23.835, "lng": 91.285},
             "vehicle_type": "auto",
+            "lastLocationAt": now - 30.0,
         },
         doc_id="driver_nearby",
     )
     mock_db.collection("driverPresence").where.return_value.limit.return_value.stream.return_value = [dp_driver]
+    mock_db.collection("users").document.return_value.get.return_value = FakeDoc(
+        exists=True,
+        data={
+            "verificationStatus": "approved",
+            "driverAvailability": "searching",
+        },
+        doc_id="driver_nearby",
+    )
     mock_db.collection("pendingRideRequests").document.return_value = MagicMock()
 
     with patch("api.dispatch.pools.DispatchPoolManager.enqueue_notification") as mock_enqueue:

@@ -1408,22 +1408,34 @@ function updateAvailabilityIndicator(freeDriversCount = 0) {
     card.classList.remove('is-high', 'is-moderate', 'is-low');
 
     const t = (key, fallback) => (window.LiphtUpI18n && typeof window.LiphtUpI18n.t === 'function') ? window.LiphtUpI18n.t(key) : fallback;
+    const hasPendingQueue = Boolean(activePendingRequestId);
 
     if (freeDriversCount >= AVAILABILITY_THRESHOLDS.HIGH) {
         card.classList.add('is-high');
         statusName.innerText = t('services.avail_high', "High");
         subtext.innerText = t('services.avail_high_sub', "Plenty of drivers online nearby.");
-        scheduleShortcut?.classList.add('d-none');
+        if (scheduleShortcut) {
+            scheduleShortcut.classList.add('d-none');
+            scheduleShortcut.disabled = hasPendingQueue;
+        }
     } else if (freeDriversCount >= AVAILABILITY_THRESHOLDS.MODERATE) {
         card.classList.add('is-moderate');
         statusName.innerText = t('services.avail_moderate', "Moderate");
         subtext.innerText = t('services.avail_moderate_sub', "Drivers are available, may take a few mins.");
-        scheduleShortcut?.classList.add('d-none');
+        if (scheduleShortcut) {
+            scheduleShortcut.classList.add('d-none');
+            scheduleShortcut.disabled = hasPendingQueue;
+        }
     } else {
         card.classList.add('is-low');
         statusName.innerText = t('services.avail_low', "Very Low");
         subtext.innerText = t('services.avail_low_sub', "Fewer drivers online in this area right now.");
-        scheduleShortcut?.classList.remove('d-none');
+        if (scheduleShortcut) {
+            // Never allow a second schedule/notify queue while one is already active
+            scheduleShortcut.classList.toggle('d-none', hasPendingQueue);
+            scheduleShortcut.disabled = hasPendingQueue;
+            scheduleShortcut.setAttribute('aria-disabled', String(hasPendingQueue));
+        }
     }
 }
 
@@ -1889,6 +1901,28 @@ function showPendingActiveCard(mode = "notify_only", activatesAt = null, created
             : t('services.pending_queue_active', "Notify Alert Active");
     }
 
+    const scheduleShortcutBtn = document.getElementById('availability-schedule-shortcut');
+    if (scheduleShortcutBtn) {
+        scheduleShortcutBtn.classList.add('d-none');
+        scheduleShortcutBtn.disabled = true;
+        scheduleShortcutBtn.setAttribute('aria-disabled', 'true');
+    }
+
+    const formatCountdown = (remainingMs) => {
+        if (remainingMs <= 0) return t('services.expired', 'Expired');
+        const totalSec = Math.floor(remainingMs / 1000);
+        const hours = Math.floor(totalSec / 3600);
+        const mins = Math.floor((totalSec % 3600) / 60);
+        const secs = totalSec % 60;
+        if (hours > 0) {
+            return `${hours}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+        }
+        if (mins > 0) {
+            return `${mins}m ${String(secs).padStart(2, '0')}s`;
+        }
+        return `${secs}s`;
+    };
+
     const updateExpiryDisplay = () => {
         if (!expiresEl) return;
         let expireMs = 0;
@@ -1902,8 +1936,12 @@ function showPendingActiveCard(mode = "notify_only", activatesAt = null, created
         } else {
             expireMs = Date.now() + (25 * 60 * 1000);
         }
-        const remMin = Math.max(1, Math.ceil((expireMs - Date.now()) / 60000));
-        expiresEl.innerHTML = `${t('services.expires_in_prefix', 'Expires in')} <strong class="pending-min-highlight">${remMin} ${t('services.min_suffix', 'min')}</strong>`;
+        const remainingMs = Math.max(0, expireMs - Date.now());
+        if (remainingMs <= 0) {
+            expiresEl.innerHTML = `<strong class="pending-min-highlight">${t('services.expired', 'Expired')}</strong>`;
+            return;
+        }
+        expiresEl.innerHTML = `${t('services.expires_in_prefix', 'Expires in')} <strong class="pending-min-highlight">${formatCountdown(remainingMs)}</strong>`;
     };
     updateExpiryDisplay();
 
@@ -1917,7 +1955,7 @@ function showPendingActiveCard(mode = "notify_only", activatesAt = null, created
             return;
         }
         updateExpiryDisplay();
-    }, 30000);
+    }, 1000);
 
     if (options.scheduleTimeout) {
         if (titleEl) titleEl.innerText = "No Driver Found Near Scheduled Time";
@@ -2986,6 +3024,7 @@ addOptionalClickListener('estimated-price-popover-backdrop', () => {
 });
 
 addOptionalClickListener('availability-schedule-shortcut', () => {
+    if (activePendingRequestId) return;
     openScheduleModal();
 });
 

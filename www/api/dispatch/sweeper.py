@@ -490,21 +490,47 @@ def sweep_notify_me(db: Any, now: float) -> int:
                 search_radius_m = float(data.get("searchRadius") or (DEFAULT_SEARCH_RADIUS_KM * 1000.0))
                 search_radius_km = search_radius_m / 1000.0
                 req_veh = str(data.get("vehicleType") or "auto").strip().lower()
+                excluded_ids = set(str(x) for x in (data.get("rejected_driver_ids") or []) if x)
+                max_driver_age_sec = 180.0
 
-                # Look for eligible drivers in DAP
+                def _driver_user_is_online_and_approved(driver_id: str) -> bool:
+                    try:
+                        u_snap = db.collection("users").document(driver_id).get()
+                        if not u_snap or not getattr(u_snap, "exists", False):
+                            return False
+                        u_val = u_snap.to_dict() or {}
+                        if u_val.get("verificationStatus") != "approved":
+                            return False
+                        avail = str(u_val.get("driverAvailability") or "").strip().lower()
+                        if avail not in ("searching", "online"):
+                            return False
+                        if u_val.get("desiredAvailability") == "offline":
+                            return False
+                        return True
+                    except Exception:
+                        return False
+
+                # Look for eligible fresh drivers in DAP
                 drivers_stream = db.collection(COLLECTION_DAP).where("state", "in", ["IDLE", "SHARE_OPEN"]).stream()
                 matched_driver_id = None
                 for d_doc in drivers_stream:
+                    if d_doc.id in excluded_ids:
+                        continue
                     d_val = d_doc.to_dict() or {}
+                    last_seen = _parse_ts(d_val.get("last_seen_at") or d_val.get("updated_at"))
+                    if last_seen is None or (now - last_seen) > max_driver_age_sec:
+                        continue
                     d_veh = str(d_val.get("vehicle_type") or "auto").strip().lower()
-                    if req_veh != "any" and req_veh != d_veh and req_veh != "share":
+                    if req_veh == "share" and d_veh != "auto":
+                        continue
+                    if req_veh not in ("any", "share") and req_veh != d_veh:
                         continue
                     d_loc = d_val.get("loc") or {}
                     d_lat = d_loc.get("lat")
                     d_lng = d_loc.get("lng")
                     if d_lat is not None and d_lng is not None:
                         dist = haversine_km(float(d_lat), float(d_lng), float(p_lat), float(p_lng))
-                        if dist <= search_radius_km:
+                        if dist <= search_radius_km and _driver_user_is_online_and_approved(d_doc.id):
                             matched_driver_id = d_doc.id
                             break
 
@@ -513,16 +539,25 @@ def sweep_notify_me(db: Any, now: float) -> int:
                     try:
                         p_stream = db.collection("driverPresence").where("driverAvailability", "in", ["searching", "online"]).limit(20).stream()
                         for dp_doc in p_stream:
+                            if dp_doc.id in excluded_ids:
+                                continue
                             dp_val = dp_doc.to_dict() or {}
+                            if dp_val.get("isConnected") is False or dp_val.get("desiredAvailability") == "offline":
+                                continue
+                            dp_last_seen = _parse_ts(dp_val.get("lastLocationAt") or dp_val.get("lastSeenAt") or dp_val.get("updatedAt"))
+                            if dp_last_seen is None or (now - dp_last_seen) > max_driver_age_sec:
+                                continue
                             dp_loc = dp_val.get("driverLocation") or {}
                             dp_lat = dp_loc.get("lat")
                             dp_lng = dp_loc.get("lng")
                             if dp_lat is not None and dp_lng is not None:
                                 dp_veh = str(dp_val.get("vehicle_type") or dp_val.get("vehicleType") or "auto").strip().lower()
-                                if req_veh != "any" and req_veh != dp_veh and req_veh != "share":
+                                if req_veh == "share" and dp_veh != "auto":
+                                    continue
+                                if req_veh not in ("any", "share") and req_veh != dp_veh:
                                     continue
                                 dist = haversine_km(float(dp_lat), float(dp_lng), float(p_lat), float(p_lng))
-                                if dist <= search_radius_km:
+                                if dist <= search_radius_km and _driver_user_is_online_and_approved(dp_doc.id):
                                     matched_driver_id = dp_doc.id
                                     break
                     except Exception:
