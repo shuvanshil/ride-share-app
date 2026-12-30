@@ -2487,6 +2487,28 @@ def transition_driver_ride(
             d_name = str(profile.get("name") or "Your driver")
             if result.get("requeued"):
                 try:
+                    if p_id:
+                        DispatchPoolManager.sync_passenger_wpp(
+                            db=db,
+                            passenger_id=p_id,
+                            pickup={
+                                "lat": result.get("pickup_lat"),
+                                "lng": result.get("pickup_lng"),
+                                "name": result.get("pickup_name") or "Pickup",
+                            },
+                            drop={
+                                "lat": result.get("drop_lat"),
+                                "lng": result.get("drop_lng"),
+                                "name": result.get("drop_name") or "Drop",
+                            },
+                            fare=float(result.get("fare") or 0.0),
+                            vehicle_type=str(result.get("vehicle_type") or "auto"),
+                            wants_share=(result.get("rideType") == "share"),
+                            seats=1,
+                            mode="auto",
+                            ride_id=clean_ride_id,
+                            banned=list(result.get("rejected_driver_ids") or []),
+                        )
                     nudge_dispatch(db)
                 except Exception:
                     pass
