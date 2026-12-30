@@ -12821,6 +12821,8 @@ gmp-internal-camera-control,
     display: grid !important;
     place-items: center !important;
     flex-shrink: 0 !important;
+    position: relative !important;
+    z-index: 2 !important;
 }
 
 .route-badge-drop {
@@ -12831,20 +12833,29 @@ gmp-internal-camera-control,
     display: grid !important;
     place-items: center !important;
     flex-shrink: 0 !important;
+    position: relative !important;
+    z-index: 2 !important;
 }
 
 .mockup-connector-row {
-    height: 20px !important;
-    margin: 3px 0 !important;
+    position: relative !important;
+    height: 16px !important;
+    margin: 0 !important;
     display: flex !important;
     align-items: center !important;
+    pointer-events: none !important;
+    z-index: 1 !important;
 }
 
 .route-line-dotted {
+    position: absolute !important;
+    left: 15px !important;
+    top: -10px !important;
+    bottom: -36px !important;
     width: 2px !important;
-    height: 100% !important;
+    height: auto !important;
     border-left: 2px dotted rgb(26, 122, 46) !important;
-    margin-left: 15px !important;
+    margin-left: 0 !important;
 }
 
 .mockup-input-box {
