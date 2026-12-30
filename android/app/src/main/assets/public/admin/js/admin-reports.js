@@ -66,7 +66,7 @@ export function initAdminReports() {
         const checked = e.target.checked;
         const visibleReports = getFilteredReports();
         if (checked) {
-            visibleReports.forEach((r) => reportsState.selectedIds.add(r.failureId || r.id));
+            visibleReports.forEach((r) => reportsState.selectedIds.add(r.id || r.failureId));
         } else {
             reportsState.selectedIds.clear();
         }
@@ -172,7 +172,7 @@ function updateBulkBar() {
     const count = reportsState.selectedIds.size;
 
     const resolvedSelectedCount = Array.from(reportsState.selectedIds).filter((id) => {
-        const r = reportsState.reports.find((item) => (item.failureId || item.id) === id);
+        const r = reportsState.reports.find((item) => (item.id || item.failureId) === id);
         return r && String(r.status || "open").toLowerCase() === "resolved";
     }).length;
 
@@ -195,7 +195,7 @@ function updateBulkBar() {
 
     if (selectAllCheckbox) {
         const visible = getFilteredReports();
-        selectAllCheckbox.checked = visible.length > 0 && visible.every((r) => reportsState.selectedIds.has(r.failureId || r.id));
+        selectAllCheckbox.checked = visible.length > 0 && visible.every((r) => reportsState.selectedIds.has(r.id || r.failureId));
         selectAllCheckbox.indeterminate = count > 0 && count < visible.length;
     }
 }
@@ -259,8 +259,9 @@ function renderReportsTable() {
 
     const rowsHtml = reports
         .map((r) => {
-            const fid = esc(r.failureId || r.id);
-            const isSelected = reportsState.selectedIds.has(r.failureId || r.id);
+            const docId = r.id || r.failureId;
+            const fid = esc(docId);
+            const isSelected = reportsState.selectedIds.has(docId);
             const isResolved = (r.status || "").toLowerCase() === "resolved";
             const occCount = Number(r.occurrenceCount || 1);
 
@@ -399,7 +400,7 @@ function renderReportsTable() {
 }
 
 function openReportDetail(failureId) {
-    const report = reportsState.reports.find((r) => (r.failureId || r.id) === failureId);
+    const report = reportsState.reports.find((r) => (r.id || r.failureId) === failureId || (r.failureId || r.id) === failureId);
     if (!report) return;
 
     reportsState.currentReport = report;
@@ -518,7 +519,7 @@ async function reopenSingleReport(failureId, btn) {
 }
 
 async function deleteSingleReport(failureId, btn) {
-    const report = reportsState.reports.find((r) => (r.failureId || r.id) === failureId);
+    const report = reportsState.reports.find((r) => (r.id || r.failureId) === failureId || (r.failureId || r.id) === failureId);
     if (report && String(report.status || "open").toLowerCase() !== "resolved") {
         toast("Cannot delete an open or unresolved failure report. Resolve it first.", "warning");
         return;
@@ -548,7 +549,7 @@ async function deleteSingleReport(failureId, btn) {
 
 async function handleModalResolve() {
     if (!reportsState.currentReport) return;
-    const fid = reportsState.currentReport.failureId || reportsState.currentReport.id;
+    const fid = reportsState.currentReport.id || reportsState.currentReport.failureId;
     const isResolved = (reportsState.currentReport.status || "").toLowerCase() === "resolved";
     const action = isResolved ? "reopen" : "resolve";
     const btn = $("report-detail-resolve-btn");
@@ -567,7 +568,7 @@ async function handleModalResolve() {
 
 async function handleModalDelete() {
     if (!reportsState.currentReport) return;
-    const fid = reportsState.currentReport.failureId || reportsState.currentReport.id;
+    const fid = reportsState.currentReport.id || reportsState.currentReport.failureId;
     if (String(reportsState.currentReport.status || "open").toLowerCase() !== "resolved") {
         toast("Cannot delete an open or unresolved failure report. Resolve it first.", "warning");
         return;

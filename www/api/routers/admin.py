@@ -4757,7 +4757,14 @@ def update_failure_report(
     ref = db.collection("failureReports").document(failure_id)
     snap = ref.get()
     if not snap.exists:
+        # Fallback: callers may pass the inner `failureId` field instead of the dedup doc ID (`fp_...`)
+        matches = list(db.collection("failureReports").where("failureId", "==", failure_id).limit(1).stream())
+        if matches:
+            snap = matches[0]
+            ref = snap.reference
+    if not snap.exists:
         raise ApiError("Failure report not found.", 404)
+    resolved_doc_id = snap.id
     before = _doc_dict(snap)
 
     status_map = {
@@ -4775,7 +4782,7 @@ def update_failure_report(
     }
     ref.set(updates, merge=True)
 
-    write_audit_log(admin_user, f"failure_report.{body.action}", "failure_report", failure_id, before, updates, body.notes or "")
+    write_audit_log(admin_user, f"failure_report.{body.action}", "failure_report", resolved_doc_id, before, updates, body.notes or "")
     return {"ok": True, "report": _doc_dict(ref.get())}
 
 
@@ -4787,6 +4794,11 @@ def delete_failure_report(
     db = _db()
     ref = db.collection("failureReports").document(failure_id)
     snap = ref.get()
+    if not snap.exists:
+        matches = list(db.collection("failureReports").where("failureId", "==", failure_id).limit(1).stream())
+        if matches:
+            snap = matches[0]
+            ref = snap.reference
     if not snap.exists:
         raise ApiError("Failure report not found.", 404)
     before = _doc_dict(snap)
