@@ -2005,13 +2005,35 @@ def transition_driver_ride(
         history_ref = db.collection("tripHistory").document(clean_ride_id)
         user_ref = db.collection("users").document(uid)
 
-        # Pre-compute distance reconciliation before transaction defensively
+        # Pre-compute distance reconciliation and redispatch candidates before transaction defensively
+        MAX_DRIVER_CANCEL_REQUEUES = 3
         pre_reconciliation: Optional[ReconciliationResult] = None
+        pre_requeue_candidates: list[str] = []
         if action in {"complete", "cancel", "skip"}:
             try:
                 pre_snap = ride_ref.get()
                 pre_ride = pre_snap.to_dict() or {} if pre_snap.exists else {}
                 onboard = bool(pre_ride.get("pinVerifiedAt") or pre_ride.get("status") in {"started", "en_route"})
+                if (
+                    action == "cancel"
+                    and not onboard
+                    and pre_ride.get("rideType") != "share"
+                    and str(pre_ride.get("status") or "").strip().lower() in {"accepted", "arrived"}
+                    and int(pre_ride.get("driver_cancel_count") or 0) < MAX_DRIVER_CANCEL_REQUEUES
+                ):
+                    try:
+                        p_lat = float(pre_ride.get("pickup_lat") or 0.0)
+                        p_lng = float(pre_ride.get("pickup_lng") or 0.0)
+                        veh = str(pre_ride.get("vehicle_type") or "auto")
+                        existing_rejected = set(str(x) for x in (pre_ride.get("rejected_driver_ids") or []) if x)
+                        existing_rejected.add(uid)
+                        all_cands = _available_drivers(db, p_lat, p_lng, veh)
+                        pre_requeue_candidates = [
+                            str(c["uid"]) for c in all_cands
+                            if c.get("uid") and str(c["uid"]) not in existing_rejected
+                        ][:DISPATCH_BATCH_SIZE]
+                    except Exception:
+                        pre_requeue_candidates = []
                 if action == "skip" or (action == "cancel" and not onboard):
                     pre_reconciliation = ReconciliationResult(
                         status=STATUS_AUTO_RESOLVED,
@@ -2210,6 +2232,58 @@ def transition_driver_ride(
                     complete_updates["paymentConfirmedAt"] = fb_firestore.SERVER_TIMESTAMP
                 updates.update(complete_updates)
             elif action == "cancel":
+                is_pre_pickup_requeue = (
+                    ride.get("rideType") != "share"
+                    and current_status in {"accepted", "arrived"}
+                    and not ride.get("pinVerifiedAt")
+                    and int(ride.get("driver_cancel_count") or 0) < MAX_DRIVER_CANCEL_REQUEUES
+                )
+                if is_pre_pickup_requeue:
+                    rejected_ids = list(dict.fromkeys([*(ride.get("rejected_driver_ids") or []), uid]))
+                    next_eligible = [d for d in pre_requeue_candidates if d not in set(rejected_ids)]
+                    next_cancel_count = int(ride.get("driver_cancel_count") or 0) + 1
+                    requeue_updates = {
+                        "status": "pending",
+                        "search_status": "searching_nearby_drivers" if next_eligible else "no_available_drivers",
+                        "eligible_driver_ids": next_eligible,
+                        "rejected_driver_ids": rejected_ids,
+                        "driver_cancel_count": next_cancel_count,
+                        "redispatched": True,
+                        "lastDriverCancelledAt": fb_firestore.SERVER_TIMESTAMP,
+                        "driver_id": None,
+                        "driver_name": None,
+                        "driver_phone": None,
+                        "driver_profile_photo": None,
+                        "vehicle_model": None,
+                        "vehicle_number": None,
+                        "verification_pin": None,
+                        "arrivedAt": None,
+                        "acceptedAt": None,
+                        "routePolyline": None,
+                        "routePolylineLeg": None,
+                        "driverLocation": None,
+                        "driverLocationUpdatedAt": None,
+                        "current_offer_driver_id": None,
+                        "updatedAt": fb_firestore.SERVER_TIMESTAMP,
+                    }
+                    tx.update(ride_ref, requeue_updates)
+                    tx.update(user_ref, {"activeRideId": None})
+                    from ..services.db import update_driver_presence_synchronized
+                    update_driver_presence_synchronized(
+                        db,
+                        uid,
+                        availability="searching",
+                        desired_availability="online",
+                        profile_data={**profile, "uid": uid},
+                        batch_or_tx=tx,
+                    )
+                    result.update(ride)
+                    result.update(requeue_updates)
+                    result["status"] = "pending"
+                    result["requeued"] = True
+                    result["driver_cancel_count"] = next_cancel_count
+                    return
+
                 fare_adjustment = _driver_fare_adjustment(ride, action)
                 updates.update({
                     "status": next_status,
@@ -2355,8 +2429,11 @@ def transition_driver_ride(
                 user_updates: dict[str, Any] = {
                     "lifetime_earnings": fb_firestore.Increment(float(final_fare_val)),
                     "total_completed_trips": fb_firestore.Increment(1),
+                    "activeRideId": None,
                 }
                 tx.update(user_ref, user_updates)
+            elif action in {"cancel", "skip"}:
+                tx.update(user_ref, {"activeRideId": None})
             if ride.get("share_enabled"):
                 share_ref = db.collection("tripShareView").document(clean_ride_id)
                 if next_status in {"completed", "cancelled_by_driver", "no_show"}:
@@ -2372,7 +2449,7 @@ def transition_driver_ride(
                     tx.set(share_ref, share_tx_updates, merge=True)
 
         transition_transaction(transaction)
-        if action in {"complete", "cancel", "skip"}:
+        if action in {"complete", "cancel", "skip"} and not result.get("requeued"):
             try:
                 from ..core.wallet_service import reconcile_ride_subsidies_on_terminal
                 term_fare_val = float(result.get("fare") or 0) if action in {"complete", "cancel"} else 0.0
@@ -2406,7 +2483,23 @@ def transition_driver_ride(
         if action == "cancel":
             p_id = str(result.get("passenger_id") or result.get("passengerId") or "")
             d_name = str(profile.get("name") or "Your driver")
-            if p_id:
+            if result.get("requeued"):
+                if p_id:
+                    try:
+                        _send_passenger_push_and_inapp(
+                            db,
+                            p_id,
+                            "Finding Another Driver",
+                            f"{d_name} cancelled before pickup. We're searching for another nearby driver for you!",
+                            {
+                                "url": f"{APP_BASE_URL}/services?rideId={clean_ride_id}",
+                                "type": "driver_cancelled_requeued",
+                                "rideId": clean_ride_id,
+                            }
+                        )
+                    except Exception:
+                        pass
+            elif p_id:
                 try:
                     _send_passenger_push_and_inapp(
                         db,
@@ -4054,21 +4147,50 @@ def accept_driver_ride(
             raise ApiError("You already have an active ride.", 409)
 
         ride_ref = db.collection("rides").document(clean_ride_id)
+        user_ref = db.collection("users").document(uid)
+        d_presence_ref = db.collection("driverPresence").document(uid)
         transaction = db.transaction()
         accepted_ride: dict[str, Any] = {}
 
         @fb_firestore.transactional
         def accept_transaction(tx):
+            # ALL Firestore transaction reads MUST happen before any writes.
             snapshot = ride_ref.get(transaction=tx)
             if not snapshot.exists:
                 raise ApiError("Ride request no longer exists.", 404)
             ride = snapshot.to_dict() or {}
             status = str(ride.get("status") or "").strip().lower()
 
+            # Idempotent retry: if this same driver already accepted this ride, return success cleanly.
+            if status == "accepted" and ride.get("driver_id") == uid:
+                accepted_ride.update(ride)
+                accepted_ride["idempotentRetry"] = True
+                return
+
             if status in ("cancelled", "cancelled_by_passenger", "cancelled_by_driver"):
                 raise ApiError("This ride request was cancelled by the passenger.", 409)
             if status != "pending" or ride.get("driver_id"):
                 raise ApiError("This ride was already accepted by another driver.", 409)
+
+            # Atomic per-driver activeRideId lock prevents one driver accepting two rides simultaneously
+            user_snap = user_ref.get(transaction=tx) if hasattr(user_ref, "get") else None
+            if user_snap and getattr(user_snap, "exists", False):
+                existing_active_ride_id = str((user_snap.to_dict() or {}).get("activeRideId") or "").strip()
+                if existing_active_ride_id and existing_active_ride_id != clean_ride_id:
+                    existing_snap = db.collection("rides").document(existing_active_ride_id).get(transaction=tx)
+                    if existing_snap and getattr(existing_snap, "exists", False):
+                        existing_data = existing_snap.to_dict() or {}
+                        if (
+                            str(existing_data.get("driver_id") or "") == uid
+                            and str(existing_data.get("status") or "").strip().lower() in {"accepted", "arrived", "started", "en_route"}
+                        ):
+                            raise ApiError("You already have an active ride.", 409)
+
+            d_snap = d_presence_ref.get(transaction=tx) if hasattr(d_presence_ref, "get") else None
+            if d_snap and getattr(d_snap, "exists", False):
+                d_data = d_snap.to_dict() or {}
+                if d_data.get("driverAvailability") == "busy":
+                    raise ApiError("You already have an active ride in progress.", 409)
 
             # Enforce 5-minute expiration timer server-side
             now = datetime.now(timezone.utc)
@@ -4185,13 +4307,6 @@ def accept_driver_ride(
                     "sharedInfo": shared_info,
                 })
 
-            d_presence_ref = db.collection("driverPresence").document(uid)
-            d_snap = d_presence_ref.get(transaction=tx) if hasattr(d_presence_ref, "get") else None
-            if d_snap and getattr(d_snap, "exists", False):
-                d_data = d_snap.to_dict() or {}
-                if d_data.get("driverAvailability") == "busy":
-                    raise ApiError("You already have an active ride in progress.", 409)
-
             update_data = {
                 "status": "accepted",
                 "driver_id": uid,
@@ -4224,6 +4339,7 @@ def accept_driver_ride(
                     "sharedInfo": shared_info,
                 })
             tx.update(ride_ref, update_data)
+            tx.update(user_ref, {"activeRideId": clean_ride_id})
 
             # Synchronize pendingRideRequest status if this was an auto/scheduled dispatch
             pending_req_id = ride.get("pendingRequestId")

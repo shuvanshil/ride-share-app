@@ -2759,6 +2759,17 @@ function listenToRideStatusUpdates(rideId) {
         }
 
         if (ride.status === "pending") {
+            if (ride.redispatched) {
+                hideTripProgressPanel();
+                const searchCard = document.getElementById('engaging-search-card');
+                if (searchCard && searchCard.classList.contains('d-none')) {
+                    startSearchStateUi();
+                }
+                const searchSubline = document.getElementById('search-subline');
+                if (searchSubline) {
+                    searchSubline.innerText = t('services.driver_cancelled_retrying', "Previous driver cancelled. Finding another nearby driver…");
+                }
+            }
             showPassengerCancelButton(rideId);
             const startTime = getRideSearchStartTime(rideId, ride);
             const elapsed = Date.now() - startTime;
