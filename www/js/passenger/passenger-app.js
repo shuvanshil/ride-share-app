@@ -1925,18 +1925,29 @@ function showPendingActiveCard(mode = "notify_only", activatesAt = null, created
 
     const updateExpiryDisplay = () => {
         if (!expiresEl) return;
+        const nowMs = Date.now();
+        const activatesMs = isSchedule && activatesAt ? getTimestampMs(activatesAt) : 0;
+
+        // For scheduled rides before their scheduled time, count down directly to the scheduled time
+        // (not the backend's +2 hour post-schedule expiry window).
+        if (isSchedule && activatesMs > nowMs) {
+            const remToStartMs = Math.max(0, activatesMs - nowMs);
+            expiresEl.innerHTML = `${t('services.starts_in_prefix', 'Starts in')} <strong class="pending-min-highlight">${formatCountdown(remToStartMs)}</strong>`;
+            return;
+        }
+
         let expireMs = 0;
         if (expiresAt) {
             expireMs = getTimestampMs(expiresAt);
         } else if (createdAt) {
             const createdMs = getTimestampMs(createdAt);
             expireMs = createdMs + (30 * 60 * 1000);
-        } else if (activatesAt) {
-            expireMs = getTimestampMs(activatesAt) + (120 * 60 * 1000);
+        } else if (activatesMs) {
+            expireMs = activatesMs + (120 * 60 * 1000);
         } else {
-            expireMs = Date.now() + (25 * 60 * 1000);
+            expireMs = nowMs + (25 * 60 * 1000);
         }
-        const remainingMs = Math.max(0, expireMs - Date.now());
+        const remainingMs = Math.max(0, expireMs - nowMs);
         if (remainingMs <= 0) {
             expiresEl.innerHTML = `<strong class="pending-min-highlight">${t('services.expired', 'Expired')}</strong>`;
             return;
@@ -1970,7 +1981,7 @@ function showPendingActiveCard(mode = "notify_only", activatesAt = null, created
     } else {
         if (isSchedule && activatesAt) {
             const parsedDt = parseDateValue(activatesAt);
-            const timeStr = parsedDt ? parsedDt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
+            const timeStr = parsedDt ? parsedDt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }) : "";
             if (titleEl) titleEl.innerText = timeStr ? `${t('services.scheduled_for', 'Scheduled for')} ${timeStr}` : t('services.scheduled_ride', "Scheduled Ride");
             if (descEl) descEl.innerText = t('services.scheduled_ride_search_desc', "We'll check for available drivers starting at your scheduled time.");
         } else {
