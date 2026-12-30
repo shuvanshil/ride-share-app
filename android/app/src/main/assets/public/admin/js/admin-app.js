@@ -3084,7 +3084,7 @@ function renderWaitingPoolsView() {
                         <td>
                             <div class="d-flex align-items-center gap-1">
                                 <i class="ti ti-map-pin text-success fs-3 flex-shrink-0"></i>
-                                <span class="text-truncate text-dark fw-medium" style="max-width: 170px;">${escapeHtml(d.currentLocation || "Agartala")}</span>
+                                <span class="text-truncate text-dark fw-medium" style="max-width: 170px;">${escapeHtml(d.currentLocation || "Location unavailable")}</span>
                             </div>
                         </td>
                         <td>

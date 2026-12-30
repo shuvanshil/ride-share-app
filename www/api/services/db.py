@@ -263,6 +263,25 @@ def update_driver_presence_synchronized(
                 u_ref.set(user_update, merge=True)
                 p_ref.set(presence_update, merge=True)
                 m_ref.set(map_presence_update, merge=True)
+
+            # Keep Driver Availability Pool (DAP) in sync whenever standalone availability changes
+            try:
+                from ..dispatch.pools import DispatchPoolManager
+                if status == "offline":
+                    DispatchPoolManager.remove_driver_dap(db, clean_driver_id, reason="offline")
+                elif status in ("searching", "online"):
+                    drv_loc = location or profile.get("driverLocation") or profile.get("location")
+                    drv_veh = str(profile.get("vehicle_type") or profile.get("vehicleType") or "auto").strip().lower()
+                    DispatchPoolManager.sync_driver_dap(
+                        db,
+                        driver_id=clean_driver_id,
+                        loc=drv_loc,
+                        availability=status,
+                        vehicle_type=drv_veh,
+                        is_approved=(profile.get("verificationStatus") == "approved"),
+                    )
+            except Exception:
+                pass
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to synchronize driver presence: %s", exc)
 

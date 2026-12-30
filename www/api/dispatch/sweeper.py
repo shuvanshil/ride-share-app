@@ -36,7 +36,7 @@ def sweep_stale_drivers(db: Any, now: float) -> int:
         stream = db.collection(COLLECTION_DAP).where("state", "in", ["IDLE", "SHARE_OPEN"]).stream()
         for doc in stream:
             data = doc.to_dict() or {}
-            last_seen = float(data.get("last_seen") or 0.0)
+            last_seen = _parse_ts(data.get("last_seen") or data.get("last_seen_at") or data.get("updated_at")) or 0.0
             if (now - last_seen) > DRIVER_STALE_TIMEOUT_SEC:
                 doc.reference.update({
                     "state": "STALE",

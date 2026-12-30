@@ -292,10 +292,17 @@ class DispatchPoolManager:
             pass
 
         try:
-            # Query IDLE, SHARE_OPEN, and SHARE drivers
+            # Query IDLE, SHARE_OPEN, and SHARE drivers (strictly fresh & approved)
+            now_check = _now_ts()
             dap_stream = db.collection(COLLECTION_DAP).where("state", "in", ["IDLE", "SHARE_OPEN", "SHARE"]).stream()
             for doc in dap_stream:
                 d = doc.to_dict() or {}
+                if d.get("is_approved") is False:
+                    continue
+                last_seen_val = d.get("last_seen") or d.get("last_seen_at") or d.get("updated_at")
+                last_seen_sec = _to_float(last_seen_val, 0.0) if isinstance(last_seen_val, (int, float)) else (last_seen_val.timestamp() if hasattr(last_seen_val, "timestamp") else 0.0)
+                if last_seen_sec > 0 and (now_check - last_seen_sec) > 180.0:
+                    continue
                 loc = d.get("loc") or {}
                 raw_pool = d.get("pool")
                 state_val = str(d.get("state") or "IDLE")

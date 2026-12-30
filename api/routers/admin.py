@@ -2737,15 +2737,15 @@ def _build_live_hierarchy(db, rides_docs: list[dict[str, Any]]) -> tuple[list[di
             st_d_name = None
         d_name = st_d_name or (child_rides[0].get("driver_name") if child_rides else None) or d_profile.get("name") or "Driver"
         d_phone = d_profile.get("phone") or (child_rides[0].get("driver_phone") if child_rides else "")
-        v_num = d_profile.get("vehicleNumber") or d_profile.get("vehicle_number") or (child_rides[0].get("vehicle_number") if child_rides else "TR 01 AB 1234")
+        v_num = d_profile.get("vehicleNumber") or d_profile.get("vehicle_number") or (child_rides[0].get("vehicle_number") if child_rides else "Not set")
         v_type = (child_rides[0].get("vehicle_type") if child_rides else None) or d_profile.get("vehicleType") or "auto"
 
         max_seats = int(st_data.get("maxSeats") or 3)
         joined_count = len(child_rides) or int(st_data.get("seatsUsed") or 1)
         parent_display_id = _format_display_id(st_id, "share")
 
-        pickup_name = (child_rides[0].get("pickup_name") if child_rides else None) or st_data.get("pickup_name") or "Ramakrishna palli"
-        drop_name = (child_rides[-1].get("drop_name") if child_rides else None) or st_data.get("drop_name") or "Battala, Agartala"
+        pickup_name = (child_rides[0].get("pickup_name") if child_rides else None) or st_data.get("pickup_name") or "Pickup location"
+        drop_name = (child_rides[-1].get("drop_name") if child_rides else None) or st_data.get("drop_name") or "Drop location"
         pickup_lat = child_rides[0].get("pickup_lat") if child_rides else st_data.get("pickup_lat")
         pickup_lng = child_rides[0].get("pickup_lng") if child_rides else st_data.get("pickup_lng")
         drop_lat = child_rides[-1].get("drop_lat") if child_rides else st_data.get("drop_lat")
@@ -3024,15 +3024,19 @@ def list_waiting_pools(
         if str(p.get("state") or "WAITING").strip().upper() in ("WAITING", "OFFERED")
     ]
 
-    # Build sets of passengers who currently have active assigned rides (never show them as waiting!)
+    # Build sets of passengers AND drivers who currently have active assigned rides
     active_passenger_ids: set[str] = set()
+    active_driver_ids: set[str] = set()
     try:
         active_rides_q = db.collection("rides").where("status", "in", ["accepted", "arrived", "started", "en_route"]).limit(200)
         for ar in _stream(active_rides_q):
             ar_data = _doc_dict(ar)
             ap_id = ar_data.get("passenger_id") or ar_data.get("passengerId")
+            ad_id = ar_data.get("driver_id") or ar_data.get("driverId")
             if ap_id:
                 active_passenger_ids.add(str(ap_id))
+            if ad_id:
+                active_driver_ids.add(str(ad_id))
     except Exception:
         pass
 
@@ -3100,7 +3104,6 @@ def list_waiting_pools(
                 "idle_since": od.get("driverLocationUpdatedAt") or od.get("updatedAt") or now_ts,
                 "last_seen": od.get("driverLocationUpdatedAt") or od.get("lastSeenAt") or od.get("updatedAt"),
                 "loc": real_loc if isinstance(real_loc, dict) else {},
-                "_from_users_online": True,
             })
 
     # Batch-fetch all user profiles (passengers + drivers) in one shot
@@ -3201,12 +3204,25 @@ def list_waiting_pools(
                 return None
         return None
 
+    # Batch-fetch live driverPresence docs for accurate heartbeat & connection status
+    presence_docs: dict[str, dict[str, Any]] = {}
+    for did in d_uids:
+        try:
+            ps = db.collection("driverPresence").document(str(did)).get()
+            if ps and getattr(ps, "exists", False):
+                presence_docs[str(did)] = ps.to_dict() or {}
+        except Exception:
+            pass
+
     drivers_list = []
     for d in dap_docs:
         did = d.get("driver_id") or d.get("id")
+        if did and str(did) in active_driver_ids:
+            continue
         u_prof = user_docs.get(did, {})
+        p_prof = presence_docs.get(str(did), {}) if did else {}
 
-        # Exclude offline, busy, unapproved, or stale drivers from the live Driver Availability Pool
+        # Exclude offline, busy, unapproved, or disconnected drivers from the live Driver Availability Pool
         if u_prof:
             u_status = str(u_prof.get("verificationStatus") or "").strip().lower()
             u_avail = str(u_prof.get("driverAvailability") or "").strip().lower()
@@ -3215,12 +3231,28 @@ def list_waiting_pools(
                 continue
             if u_avail in ("offline", "busy") or u_desired == "offline":
                 continue
-
-        # Check heartbeat freshness (180s window) for DAP documents so stale entries don't linger
-        if not d.get("_from_users_online"):
-            last_seen_sec = _to_epoch_sec(d.get("last_seen") or d.get("last_seen_at") or d.get("updated_at"))
-            if last_seen_sec is None or (now_ts - last_seen_sec) > 180.0:
+        if p_prof:
+            p_avail = str(p_prof.get("driverAvailability") or "").strip().lower()
+            if p_prof.get("isConnected") is False or p_avail in ("offline", "busy") or str(p_prof.get("desiredAvailability") or "").strip().lower() == "offline":
                 continue
+
+        # Enforce 180s heartbeat freshness across ALL sources (DAP, driverPresence, users)
+        last_seen_sec = _to_epoch_sec(
+            p_prof.get("lastLocationAt")
+            or p_prof.get("lastSeenAt")
+            or d.get("last_seen")
+            or d.get("last_seen_at")
+            or d.get("updated_at")
+            or p_prof.get("updatedAt")
+        )
+        if last_seen_sec is None or (now_ts - last_seen_sec) > 180.0:
+            # Self-heal stale DAP entry so it doesn't linger
+            if did:
+                try:
+                    db.collection("dispatchDAP").document(str(did)).update({"state": "STALE", "updated_at": now_ts})
+                except Exception:
+                    pass
+            continue
 
         d_name = d.get("name") or u_prof.get("name") or "Driver"
         d_phone = d.get("phone") or u_prof.get("phone") or ""

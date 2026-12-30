@@ -2737,15 +2737,15 @@ def _build_live_hierarchy(db, rides_docs: list[dict[str, Any]]) -> tuple[list[di
             st_d_name = None
         d_name = st_d_name or (child_rides[0].get("driver_name") if child_rides else None) or d_profile.get("name") or "Driver"
         d_phone = d_profile.get("phone") or (child_rides[0].get("driver_phone") if child_rides else "")
-        v_num = d_profile.get("vehicleNumber") or d_profile.get("vehicle_number") or (child_rides[0].get("vehicle_number") if child_rides else "TR 01 AB 1234")
+        v_num = d_profile.get("vehicleNumber") or d_profile.get("vehicle_number") or (child_rides[0].get("vehicle_number") if child_rides else "Not set")
         v_type = (child_rides[0].get("vehicle_type") if child_rides else None) or d_profile.get("vehicleType") or "auto"
 
         max_seats = int(st_data.get("maxSeats") or 3)
         joined_count = len(child_rides) or int(st_data.get("seatsUsed") or 1)
         parent_display_id = _format_display_id(st_id, "share")
 
-        pickup_name = (child_rides[0].get("pickup_name") if child_rides else None) or st_data.get("pickup_name") or "Ramakrishna palli"
-        drop_name = (child_rides[-1].get("drop_name") if child_rides else None) or st_data.get("drop_name") or "Battala, Agartala"
+        pickup_name = (child_rides[0].get("pickup_name") if child_rides else None) or st_data.get("pickup_name") or "Pickup location"
+        drop_name = (child_rides[-1].get("drop_name") if child_rides else None) or st_data.get("drop_name") or "Drop location"
         pickup_lat = child_rides[0].get("pickup_lat") if child_rides else st_data.get("pickup_lat")
         pickup_lng = child_rides[0].get("pickup_lng") if child_rides else st_data.get("pickup_lng")
         drop_lat = child_rides[-1].get("drop_lat") if child_rides else st_data.get("drop_lat")
@@ -3018,7 +3018,27 @@ def list_waiting_pools(
     now_ts = now.timestamp()
 
     # 1. Fetch Passengers in Waiting Passenger Pool (dispatchWPP)
-    wpp_docs = [_doc_dict(d) for d in _stream(db.collection("dispatchWPP"))]
+    wpp_raw_docs = [_doc_dict(d) for d in _stream(db.collection("dispatchWPP"))]
+    wpp_docs = [
+        p for p in wpp_raw_docs
+        if str(p.get("state") or "WAITING").strip().upper() in ("WAITING", "OFFERED")
+    ]
+
+    # Build sets of passengers AND drivers who currently have active assigned rides
+    active_passenger_ids: set[str] = set()
+    active_driver_ids: set[str] = set()
+    try:
+        active_rides_q = db.collection("rides").where("status", "in", ["accepted", "arrived", "started", "en_route"]).limit(200)
+        for ar in _stream(active_rides_q):
+            ar_data = _doc_dict(ar)
+            ap_id = ar_data.get("passenger_id") or ar_data.get("passengerId")
+            ad_id = ar_data.get("driver_id") or ar_data.get("driverId")
+            if ap_id:
+                active_passenger_ids.add(str(ap_id))
+            if ad_id:
+                active_driver_ids.add(str(ad_id))
+    except Exception:
+        pass
 
     # Also include pending unassigned rides from rides collection if any
     pending_rides = []
@@ -3031,7 +3051,7 @@ def list_waiting_pools(
     seen_pids = {p.get("passenger_id") or p.get("id") for p in wpp_docs}
     for pr in pending_rides:
         p_id = pr.get("passenger_id")
-        if p_id and p_id not in seen_pids:
+        if p_id and p_id not in seen_pids and str(p_id) not in active_passenger_ids:
             seen_pids.add(p_id)
             wpp_docs.append({
                 "id": p_id,
@@ -3047,14 +3067,21 @@ def list_waiting_pools(
             })
 
     # 2. Fetch Drivers in Driver Availability Pool (dispatchDAP) & Online Users
-    dap_docs = [_doc_dict(d) for d in _stream(db.collection("dispatchDAP"))]
+    dap_raw_docs = [_doc_dict(d) for d in _stream(db.collection("dispatchDAP"))]
+    dap_docs = [
+        d for d in dap_raw_docs
+        if str(d.get("state") or "").strip().upper() in ("IDLE", "SHARE_OPEN", "OFFERED")
+    ]
 
     online_drivers = []
     try:
         od_query = db.collection("users").where("role", "==", "driver").where("verificationStatus", "==", "approved")
         for d in _stream(od_query):
             data = _doc_dict(d)
-            if str(data.get("driverAvailability") or "").lower() in ("online", "searching"):
+            if (
+                str(data.get("driverAvailability") or "").lower() in ("online", "searching")
+                and str(data.get("desiredAvailability") or "").lower() != "offline"
+            ):
                 online_drivers.append(data)
     except Exception:
         online_drivers = []
@@ -3064,6 +3091,7 @@ def list_waiting_pools(
         d_id = od.get("id")
         if d_id and d_id not in seen_dids:
             seen_dids.add(d_id)
+            real_loc = od.get("driverLocation") or od.get("lastLocation") or od.get("location") or {}
             dap_docs.append({
                 "id": d_id,
                 "driver_id": d_id,
@@ -3073,8 +3101,9 @@ def list_waiting_pools(
                 "vehicleType": od.get("vehicleType") or od.get("vehicle_type"),
                 "state": "IDLE",
                 "pool": "IDLE",
-                "idle_since": now_ts - 300,
-                "loc": od.get("lastLocation") or od.get("location") or {"lat": 23.8315, "lng": 91.2868},
+                "idle_since": od.get("driverLocationUpdatedAt") or od.get("updatedAt") or now_ts,
+                "last_seen": od.get("driverLocationUpdatedAt") or od.get("lastSeenAt") or od.get("updatedAt"),
+                "loc": real_loc if isinstance(real_loc, dict) else {},
             })
 
     # Batch-fetch all user profiles (passengers + drivers) in one shot
@@ -3085,6 +3114,13 @@ def list_waiting_pools(
     passengers_list = []
     for p in wpp_docs:
         pid = p.get("passenger_id") or p.get("id")
+        if pid and str(pid) in active_passenger_ids:
+            # Self-heal stale WPP entry for passenger who already has an active ride
+            try:
+                db.collection("dispatchWPP").document(str(pid)).delete()
+            except Exception:
+                pass
+            continue
         u = user_docs.get(pid, {})
         p_name = u.get("name") or p.get("name") or "Passenger"
         p_phone = u.get("phone") or p.get("phone") or ""
@@ -3147,14 +3183,80 @@ def list_waiting_pools(
     # Sort oldest waiting first by default
     passengers_list.sort(key=lambda x: x["waitTimeMinutes"], reverse=True)
 
+    def _to_epoch_sec(val: Any) -> Optional[float]:
+        if val is None:
+            return None
+        if isinstance(val, (int, float)):
+            return float(val)
+        if isinstance(val, datetime):
+            if val.tzinfo is None:
+                val = val.replace(tzinfo=timezone.utc)
+            return val.timestamp()
+        if hasattr(val, "timestamp"):
+            try:
+                return float(val.timestamp())
+            except Exception:
+                return None
+        if isinstance(val, str):
+            try:
+                return datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+            except Exception:
+                return None
+        return None
+
+    # Batch-fetch live driverPresence docs for accurate heartbeat & connection status
+    presence_docs: dict[str, dict[str, Any]] = {}
+    for did in d_uids:
+        try:
+            ps = db.collection("driverPresence").document(str(did)).get()
+            if ps and getattr(ps, "exists", False):
+                presence_docs[str(did)] = ps.to_dict() or {}
+        except Exception:
+            pass
+
     drivers_list = []
     for d in dap_docs:
         did = d.get("driver_id") or d.get("id")
+        if did and str(did) in active_driver_ids:
+            continue
         u_prof = user_docs.get(did, {})
+        p_prof = presence_docs.get(str(did), {}) if did else {}
+
+        # Exclude offline, busy, unapproved, or disconnected drivers from the live Driver Availability Pool
+        if u_prof:
+            u_status = str(u_prof.get("verificationStatus") or "").strip().lower()
+            u_avail = str(u_prof.get("driverAvailability") or "").strip().lower()
+            u_desired = str(u_prof.get("desiredAvailability") or "").strip().lower()
+            if u_status and u_status != "approved":
+                continue
+            if u_avail in ("offline", "busy") or u_desired == "offline":
+                continue
+        if p_prof:
+            p_avail = str(p_prof.get("driverAvailability") or "").strip().lower()
+            if p_prof.get("isConnected") is False or p_avail in ("offline", "busy") or str(p_prof.get("desiredAvailability") or "").strip().lower() == "offline":
+                continue
+
+        # Enforce 180s heartbeat freshness across ALL sources (DAP, driverPresence, users)
+        last_seen_sec = _to_epoch_sec(
+            p_prof.get("lastLocationAt")
+            or p_prof.get("lastSeenAt")
+            or d.get("last_seen")
+            or d.get("last_seen_at")
+            or d.get("updated_at")
+            or p_prof.get("updatedAt")
+        )
+        if last_seen_sec is None or (now_ts - last_seen_sec) > 180.0:
+            # Self-heal stale DAP entry so it doesn't linger
+            if did:
+                try:
+                    db.collection("dispatchDAP").document(str(did)).update({"state": "STALE", "updated_at": now_ts})
+                except Exception:
+                    pass
+            continue
 
         d_name = d.get("name") or u_prof.get("name") or "Driver"
         d_phone = d.get("phone") or u_prof.get("phone") or ""
-        v_num = d.get("vehicleNumber") or d.get("vehicle_number") or u_prof.get("vehicleNumber") or u_prof.get("vehicle_number") or "TR 01 AB 1234"
+        v_num = d.get("vehicleNumber") or d.get("vehicle_number") or u_prof.get("vehicleNumber") or u_prof.get("vehicle_number") or "Not set"
         raw_v_type = str(d.get("vehicleType") or d.get("vehicle_type") or u_prof.get("vehicleType") or u_prof.get("vehicle_type") or "auto").lower()
         v_type = "Bike" if raw_v_type == "bike" else "Auto"
 
@@ -3171,8 +3273,25 @@ def list_waiting_pools(
         idle_mins = max(1, idle_sec // 60)
         idle_color = "danger" if idle_mins >= 20 else ("warning" if idle_mins >= 8 else "success")
 
-        loc_data = d.get("loc") or {}
-        curr_loc_name = d.get("currentLocation") or d.get("locationName") or u_prof.get("locationName") or "Ramakrishna palli, West Tripura"
+        loc_data = d.get("loc") or u_prof.get("driverLocation") or u_prof.get("lastLocation") or {}
+        d_lat = loc_data.get("lat") if isinstance(loc_data, dict) else None
+        d_lng = loc_data.get("lng") if isinstance(loc_data, dict) else None
+        raw_loc_name = (
+            d.get("currentLocation")
+            or d.get("locationName")
+            or u_prof.get("currentLocation")
+            or u_prof.get("locationName")
+            or u_prof.get("lastLocationLabel")
+        )
+        if raw_loc_name:
+            curr_loc_name = str(raw_loc_name)
+        elif d_lat is not None and d_lng is not None:
+            try:
+                curr_loc_name = f"{float(d_lat):.4f}, {float(d_lng):.4f}"
+            except Exception:
+                curr_loc_name = "Location unavailable"
+        else:
+            curr_loc_name = "Location unavailable"
 
         drivers_list.append({
             "id": did,
@@ -3183,8 +3302,8 @@ def list_waiting_pools(
             "vehicleType": v_type,
             "initials": _initials(d_name, "DR"),
             "currentLocation": curr_loc_name,
-            "lat": loc_data.get("lat"),
-            "lng": loc_data.get("lng"),
+            "lat": d_lat,
+            "lng": d_lng,
             "idleTimeMinutes": idle_mins,
             "idleTimeText": f"{idle_mins} min",
             "idleBadge": idle_color,
