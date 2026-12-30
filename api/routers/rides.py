@@ -2242,9 +2242,10 @@ def transition_driver_ride(
                     rejected_ids = list(dict.fromkeys([*(ride.get("rejected_driver_ids") or []), uid]))
                     next_eligible = [d for d in pre_requeue_candidates if d not in set(rejected_ids)]
                     next_cancel_count = int(ride.get("driver_cancel_count") or 0) + 1
+                    requeue_offer_expires = (datetime.now(timezone.utc) + timedelta(seconds=15)).isoformat() if next_eligible else None
                     requeue_updates = {
                         "status": "pending",
-                        "search_status": "searching_nearby_drivers" if next_eligible else "no_available_drivers",
+                        "search_status": "matched_offer_sent" if next_eligible else "no_available_drivers",
                         "eligible_driver_ids": next_eligible,
                         "rejected_driver_ids": rejected_ids,
                         "driver_cancel_count": next_cancel_count,
@@ -2263,7 +2264,8 @@ def transition_driver_ride(
                         "routePolylineLeg": None,
                         "driverLocation": None,
                         "driverLocationUpdatedAt": None,
-                        "current_offer_driver_id": None,
+                        "current_offer_driver_id": next_eligible[0] if next_eligible else None,
+                        "offer_expires_at": requeue_offer_expires,
                         "updatedAt": fb_firestore.SERVER_TIMESTAMP,
                     }
                     tx.update(ride_ref, requeue_updates)
@@ -2484,6 +2486,10 @@ def transition_driver_ride(
             p_id = str(result.get("passenger_id") or result.get("passengerId") or "")
             d_name = str(profile.get("name") or "Your driver")
             if result.get("requeued"):
+                try:
+                    nudge_dispatch(db)
+                except Exception:
+                    pass
                 if p_id:
                     try:
                         _send_passenger_push_and_inapp(
@@ -4535,10 +4541,12 @@ def reject_driver_ride(
                     updates["eligible_driver_ids"] = next_candidates
                     updates["notified_driver_ids"] = list(dict.fromkeys([*(curr.get("notified_driver_ids") or []), *next_candidates]))
                     updates["current_offer_driver_id"] = next_candidates[0] if is_pool_managed else None
+                    updates["offer_expires_at"] = (datetime.now(timezone.utc) + timedelta(seconds=15)).isoformat() if is_pool_managed else None
                     updates["search_status"] = "searching_nearby_drivers"
                     updates["status"] = "pending"
                 elif is_pool_managed:
                     updates["current_offer_driver_id"] = None
+                    updates["offer_expires_at"] = None
                     updates["search_status"] = "searching_nearby_drivers"
                 else:
                     updates["status"] = "declined"
@@ -4547,6 +4555,7 @@ def reject_driver_ride(
                 updates["eligible_driver_ids"] = remaining
                 if is_pool_managed:
                     updates["current_offer_driver_id"] = remaining[0]
+                    updates["offer_expires_at"] = (datetime.now(timezone.utc) + timedelta(seconds=15)).isoformat()
                     updates["search_status"] = "matched_offer_sent"
                     if remaining[0] not in (curr.get("notified_driver_ids") or []):
                         next_candidates = [remaining[0]]

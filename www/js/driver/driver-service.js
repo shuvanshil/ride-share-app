@@ -1540,11 +1540,11 @@ async function acceptIncomingRide(rideId, button) {
         const alreadyTaken = /already accepted/i.test(error.message || "");
 
         if (isCancelled) {
-            await showAlert(t('driver.ride_cancelled_by_passenger', "This ride request was cancelled by the passenger."));
+            showDriverToast(t('driver.ride_cancelled_by_passenger', "This ride request was cancelled by the passenger."), "warning");
         } else if (isExpired) {
-            await showAlert(t('driver.ride_request_expired', "This ride request has expired."));
+            showDriverToast(t('driver.ride_request_expired', "This ride request has expired."), "warning");
         } else if (alreadyTaken) {
-            await showAlert(t('driver.another_driver_accepted', "Another driver already accepted this ride. Refreshing the list…"));
+            showDriverToast(t('driver.another_driver_accepted', "Another driver already accepted this ride."), "info");
         } else {
             await showAlert(error.message || "Could not accept this ride.");
         }
@@ -1556,6 +1556,27 @@ async function acceptIncomingRide(rideId, button) {
     } finally {
         acceptRideInProgress = false;
     }
+}
+
+function showDriverToast(message, tone = "info", durationMs = 3200) {
+    if (!message) return;
+    let toast = document.getElementById("driver-transient-toast");
+    if (!toast) {
+        toast = document.createElement("div");
+        toast.id = "driver-transient-toast";
+        toast.setAttribute("role", "status");
+        toast.setAttribute("aria-live", "polite");
+        toast.style.cssText = "position:fixed;top:calc(66px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:9999;max-width:90vw;padding:10px 16px;border-radius:999px;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(15,23,42,0.22);color:#fff;text-align:center;transition:opacity 0.2s ease,transform 0.2s ease;pointer-events:none;";
+        document.body.appendChild(toast);
+    }
+    const bg = tone === "warning" ? "#B45309" : (tone === "danger" ? "#DC2626" : "#0F172A");
+    toast.style.background = bg;
+    toast.textContent = message;
+    toast.style.opacity = "1";
+    if (window._driverToastTimer) clearTimeout(window._driverToastTimer);
+    window._driverToastTimer = setTimeout(() => {
+        if (toast) toast.style.opacity = "0";
+    }, durationMs);
 }
 
 function setGpsState(state, label) {

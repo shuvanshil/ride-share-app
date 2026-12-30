@@ -447,7 +447,7 @@ function cacheProfile(profile) {
 function clearCachedProfile() {
     activeConsoleUid = null;
     try {
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
     } catch {
         // Ignore storage failures; Firebase sign-out is the important operation.
     }
@@ -637,7 +637,7 @@ function isDriverDutyOnline() {
     return driverDutyOnline === true;
 }
 
-function stopPresenceTracking() {
+function stopPresenceTracking({ keepNative = false } = {}) {
     if (driverPresenceWatchId !== null) {
         navigator.geolocation.clearWatch(driverPresenceWatchId);
         driverPresenceWatchId = null;
@@ -646,8 +646,28 @@ function stopPresenceTracking() {
         driverDailyStatsUnsub();
         driverDailyStatsUnsub = null;
     }
-    stopDriverTracking();
+    if (!keepNative) {
+        stopDriverTracking();
+    }
     releaseWakeLock();
+}
+
+async function ensureNativeDriverForegroundTracking() {
+    // Keep the Android foreground service alive while the driver is online so
+    // GPS keeps flowing when the app is minimized or the screen is locked.
+    if (!window.LiphtUpNativeStatus?.startDriverTracking || !auth.currentUser) return;
+    try {
+        const token = await auth.currentUser.getIdToken();
+        window.LiphtUpNativeStatus.startDriverTracking(JSON.stringify({
+            state: "on_duty",
+            rideId: "",
+            authToken: token || "",
+            refreshToken: auth.currentUser.refreshToken || "",
+            apiBaseUrl: "https://liphtup.in"
+        }));
+    } catch (err) {
+        console.warn("Could not start native driver foreground tracking:", err);
+    }
 }
 
 function updateDutySwitchUi() {
@@ -889,10 +909,9 @@ function startDriverPresenceTracking() {
         return;
     }
 
-    stopPresenceTracking();
-    acquireWakeLock();
-
-    // Fast initial position broadcast so the driver is visible on map immediately
+    stopPresenceTracking({ keepNative: true });
+    ensureNativeDriverForegroundTracking();
+    acquireWakeLock(); // so the driver is visible on map immediately
     const cachedPos = readCachedDriverLocation();
     const now = Date.now();
     if (cachedPos && isDriverDutyOnline() && (now - (lastPresenceWriteAt || 0) > 4000)) {
@@ -1721,15 +1740,36 @@ async function acceptRideJob(rideId) {
         const alreadyTaken = /already accepted/i.test(error.message || "");
 
         if (isCancelled) {
-            await showAlert(t('driver.ride_cancelled_by_passenger', "This ride request was cancelled by the passenger."));
+            showDriverToast(t('driver.ride_cancelled_by_passenger', "This ride request was cancelled by the passenger."), "warning");
         } else if (isExpired) {
-            await showAlert(t('driver.ride_request_expired', "This ride request has expired."));
+            showDriverToast(t('driver.ride_request_expired', "This ride request has expired."), "warning");
         } else if (alreadyTaken) {
-            await showAlert(t('driver.another_driver_accepted', "Another driver already accepted this ride. Refreshing the list…"));
+            showDriverToast(t('driver.another_driver_accepted', "Another driver already accepted this ride."), "info");
         } else {
             await showAlert(error.message || t('driver.could_not_accept_ride', "Could not accept this ride."));
         }
     }
+}
+
+function showDriverToast(message, tone = "info", durationMs = 3200) {
+    if (!message) return;
+    let toast = document.getElementById("driver-transient-toast");
+    if (!toast) {
+        toast = document.createElement("div");
+        toast.id = "driver-transient-toast";
+        toast.setAttribute("role", "status");
+        toast.setAttribute("aria-live", "polite");
+        toast.style.cssText = "position:fixed;top:calc(66px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:9999;max-width:90vw;padding:10px 16px;border-radius:999px;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(15,23,42,0.22);color:#fff;text-align:center;transition:opacity 0.2s ease,transform 0.2s ease;pointer-events:none;";
+        document.body.appendChild(toast);
+    }
+    const bg = tone === "warning" ? "#B45309" : (tone === "danger" ? "#DC2626" : "#0F172A");
+    toast.style.background = bg;
+    toast.textContent = message;
+    toast.style.opacity = "1";
+    if (window._driverToastTimer) clearTimeout(window._driverToastTimer);
+    window._driverToastTimer = setTimeout(() => {
+        if (toast) toast.style.opacity = "0";
+    }, durationMs);
 }
 
 async function acceptRideThroughBackend(rideId) {
@@ -1821,6 +1861,7 @@ async function completeRideJob() {
 
     const completedRideId = currentlyAssignedRideId;
     try {
+        const result = await transitionRideThroughBackend(completedRideId, "complete");
         const rideData = result.ride || activeDriverRideData || {};
         const totalFarePaise = Number(rideData.farePaise) || Math.round(parseFloat(rideData.fare || 0) * 100);
         const walletPaidPaise = Number(rideData.walletPaidAmountPaise) || Math.round(parseFloat(rideData.wallet_paid_amount || 0) * 100);

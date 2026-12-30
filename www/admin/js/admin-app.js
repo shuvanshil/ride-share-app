@@ -2840,6 +2840,8 @@ function openAssignDriverModal(passenger) {
         ${detailRow("Passenger ID", paxId)}
         ${rideId ? detailRow("Ride ID", rideId) : ""}
         ${detailRow("Requested Type", paxVehicle.toUpperCase())}
+        ${(pax.driver_cancel_count || 0) > 0 ? detailRow("Driver Re-dispatch Retries", String(pax.driver_cancel_count)) : ""}
+        ${pax.current_offer_driver_id ? detailRow("Current Offer Driver", String(pax.current_offer_driver_id)) : ""}
         <div class="mt-3">
             <label class="form-label fw-semibold">Select Available Driver</label>
             <select id="manual-assign-driver-select" class="form-select mb-2">
