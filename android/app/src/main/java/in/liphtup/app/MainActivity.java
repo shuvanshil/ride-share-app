@@ -21,6 +21,22 @@ public class MainActivity extends BridgeActivity {
         PushNotificationService.createNotificationChannels(this);
         handleIncomingIntent(getIntent());
 
+        // Clear WebView HTTP resource cache automatically whenever the APK is newly installed or updated,
+        // ensuring bundled HTML/CSS/JS changes take effect immediately while preserving localStorage/IndexedDB auth.
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            try {
+                android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                long currentUpdateTime = pInfo.lastUpdateTime;
+                android.content.SharedPreferences prefs = getSharedPreferences("liphtup_prefs", MODE_PRIVATE);
+                long lastRecordedUpdateTime = prefs.getLong("last_apk_update_time", 0L);
+                if (currentUpdateTime != lastRecordedUpdateTime) {
+                    getBridge().getWebView().clearCache(true);
+                    prefs.edit().putLong("last_apk_update_time", currentUpdateTime).apply();
+                    android.util.Log.d("MainActivity", "Cleared WebView resource cache after APK update (" + currentUpdateTime + ")");
+                }
+            } catch (Exception ignored) {}
+        }
+
         // Prevent native CoordinatorLayout / WebView parent from double-applying system window insets
         // which introduces unwanted blank padding around the WebView edges on Android.
         if (getBridge() != null && getBridge().getWebView() != null) {

@@ -11,8 +11,9 @@ firebase.initializeApp({
 });
 
 const messaging = firebase.messaging();
-const CACHE_VERSION = "liphtup-v2.8.1-unified-auth";
+const CACHE_VERSION = "liphtup-v2.9.0-20261230";
 const ROLE_CACHE_NAME = "liphtup-user-role-cache";
+const IS_CAPACITOR_LOCAL_ORIGIN = self.location.protocol === "https:" && self.location.hostname === "localhost";
 const BASE_URL = new URL("./", self.location.href);
 const OFFLINE_URL = new URL("/offline.html", BASE_URL).href;
 const APP_SHELL = [
@@ -93,6 +94,11 @@ const APP_SHELL = [
 
 self.addEventListener("install", (event) => {
     self.skipWaiting();
+    // Inside Capacitor Android (https://localhost), assets are already bundled locally in the APK;
+    // do not duplicate them into CacheStorage where they can go stale across APK updates.
+    if (IS_CAPACITOR_LOCAL_ORIGIN) {
+        return;
+    }
     // Pre-cache each app-shell file independently in the background so one slow
     // or missing asset never blocks serviceWorker.ready or push token registration.
     event.waitUntil(
@@ -109,7 +115,9 @@ self.addEventListener("activate", (event) => {
     event.waitUntil(
         caches.keys()
             .then((keys) => Promise.all(
-                keys.filter((key) => key !== CACHE_VERSION && key !== ROLE_CACHE_NAME).map((key) => caches.delete(key))
+                keys
+                    .filter((key) => key !== ROLE_CACHE_NAME && (IS_CAPACITOR_LOCAL_ORIGIN || key !== CACHE_VERSION))
+                    .map((key) => caches.delete(key))
             ))
             .then(() => self.clients.claim())
     );
@@ -145,6 +153,9 @@ async function staleWhileRevalidate(request) {
 }
 
 self.addEventListener("fetch", (event) => {
+    // On Capacitor Android (https://localhost), always let WebViewAssetLoader serve bundled APK files directly
+    if (IS_CAPACITOR_LOCAL_ORIGIN) return;
+
     const request = event.request;
     if (request.method !== "GET") return;
 
@@ -158,10 +169,16 @@ self.addEventListener("fetch", (event) => {
         return;
     }
 
-    if (["style", "script", "image", "font"].includes(request.destination)
+    // Use networkFirst for CSS/JS/manifest so website updates appear immediately on first load
+    if (["style", "script"].includes(request.destination)
         || url.pathname.endsWith(".css")
         || url.pathname.endsWith(".js")
         || url.pathname.endsWith(".webmanifest")) {
+        event.respondWith(networkFirst(request));
+        return;
+    }
+
+    if (["image", "font"].includes(request.destination)) {
         event.respondWith(staleWhileRevalidate(request));
     }
 });

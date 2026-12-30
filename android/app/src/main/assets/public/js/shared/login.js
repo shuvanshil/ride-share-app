@@ -39,6 +39,7 @@ let loginFlowStarted = false;
 let activeOtpProvider = "existing";
 let msg91Config = null;
 let msg91ReadyPromise = null;
+let msg91SessionBindPromise = null;
 let avatarBase64 = null;
 let existingAccountData = null; // { exists, email, role }
 
@@ -395,6 +396,7 @@ function initMsg91Sdk(config) {
             widgetId: config.widgetId,
             tokenAuth: config.tokenAuth,
             exposeMethods: true,
+            captchaRenderId: "msg91-captcha-container",
             success: (data) => console.log("MSG91 success event:", data),
             failure: (error) => console.warn("MSG91 failure event:", error)
         };
@@ -639,7 +641,7 @@ async function handlePhase2Submit() {
 // =============================================================================
 async function clearActiveAdminOrPriorSession() {
     sessionStorage.removeItem("admin_session_active");
-    sessionStorage.removeItem("liphtup_user_profile");
+    sessionStorage.removeItem("liphtup_user_profile"); try { localStorage.removeItem("liphtup_user_profile"); } catch (_) {}
     if (auth.currentUser) {
         try { await signOut(auth); } catch (e) {}
     }
@@ -781,44 +783,71 @@ async function sendOTP(purposeOverride = null) {
 
     try {
         if (activeOtpProvider === "msg91") {
-            if (msg91Config) await initMsg91Sdk(msg91Config);
+            // Run SDK init and server slot reservation in parallel to minimize OTP latency.
+            const sdkInitPromise = msg91Config ? initMsg91Sdk(msg91Config) : Promise.resolve(true);
+            const reservePromise = fetch("/api/send-otp", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ phone: formatted, purpose, isRetry: false })
+            }).then(async (res) => ({
+                ok: res.ok,
+                data: await res.json().catch(() => ({}))
+            }));
+
+            const [, { ok: reserveOk, data: reserveData }] = await Promise.all([sdkInitPromise, reservePromise]);
+            if (!reserveOk || !reserveData.ok) {
+                throw new Error(reserveData.error || reserveData.message || t('auth.send_otp_failed', "Could not send OTP."));
+            }
             if (!window.sendOtp) {
                 throw new Error("OTP service is initializing. Please try again in a moment.");
             }
 
-            // Reserve slot on server
-            const reserveRes = await fetch("/api/send-otp", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ phone: formatted, purpose, isRetry: false })
-            });
-            const reserveData = await reserveRes.json().catch(() => ({}));
-            if (!reserveRes.ok || !reserveData.ok) {
-                throw new Error(reserveData.error || reserveData.message || t('auth.send_otp_failed', "Could not send OTP."));
-            }
-
-            // Dispatch via MSG91
+            // Dispatch via MSG91 (with timeout so captcha/network stalls surface clearly)
             const identifier = toMsg91Identifier(formatted);
             await new Promise((resolve, reject) => {
+                let settled = false;
+                const timer = setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    reject(new Error("OTP request timed out. If a verification challenge appeared above, please complete it and tap Resend OTP."));
+                }, 15000);
                 window.sendOtp(
                     identifier,
                     async (data) => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        console.log("MSG91 sendOtp response:", data);
                         const reqId = typeof data === 'object' && data !== null
                             ? String(data.message || data.reqId || data.data?.reqId || "")
                             : String(data || "");
                         if (reqId) {
-                            fetch("/api/otp/session", {
+                            otpSessionId = reqId;
+                            msg91SessionBindPromise = fetch("/api/otp/session", {
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({ phone: formatted, purpose, reqId })
-                            }).catch(() => {});
-                            otpSessionId = reqId;
+                            }).then(async (res) => {
+                                if (!res.ok) {
+                                    const errBody = await res.json().catch(() => ({}));
+                                    throw new Error(errBody.error || "Could not bind OTP session.");
+                                }
+                            }).catch((err) => {
+                                console.warn("MSG91 session bind warning:", err);
+                            });
+                            await msg91SessionBindPromise;
                         } else {
                             otpSessionId = `msg91_${Date.now()}`;
                         }
                         resolve(data);
                     },
-                    (err) => reject(new Error(typeof err === 'object' ? err.message || JSON.stringify(err) : String(err)))
+                    (err) => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        console.error("MSG91 sendOtp error:", err);
+                        reject(new Error(typeof err === 'object' ? err.message || JSON.stringify(err) : String(err)));
+                    }
                 );
             });
         } else {
@@ -1014,12 +1043,25 @@ async function verifyOTP() {
     try {
         if (activeOtpProvider === "msg91") {
             if (!window.verifyOtp) throw new Error("OTP verification service not ready.");
+            // Ensure the MSG91 reqId has been bound on the backend before verifying
+            if (msg91SessionBindPromise) {
+                await msg91SessionBindPromise;
+            }
 
             const verifyResult = await new Promise((resolve, reject) => {
                 window.verifyOtp(
                     code,
                     (data) => resolve(data),
-                    (err) => reject(new Error(typeof err === 'object' ? err.message || JSON.stringify(err) : String(err))),
+                    (err) => {
+                        if (otpSessionId) {
+                            fetch("/api/otp/report-failure", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ phone: requestedPhoneNumber, purpose, reqId: otpSessionId })
+                            }).catch(() => {});
+                        }
+                        reject(new Error(typeof err === 'object' ? err.message || JSON.stringify(err) : String(err)));
+                    },
                     otpSessionId || undefined
                 );
             });
@@ -1172,15 +1214,29 @@ function setupInteractiveCards() {
         });
     });
 
-    // Vehicle Cards
+    // Vehicle Cards (Auto is default)
     const vehicleCards = document.querySelectorAll('.wizard-vehicle-card');
     vehicleCards.forEach(card => {
         card.addEventListener('click', () => {
-            vehicleCards.forEach(c => c.classList.remove('active'));
+            vehicleCards.forEach(c => {
+                c.classList.remove('active');
+                c.setAttribute('aria-pressed', 'false');
+            });
             card.classList.add('active');
-            const val = card.getAttribute('data-vehicle') || "bike";
+            card.setAttribute('aria-pressed', 'true');
+            const val = card.getAttribute('data-vehicle') || "auto";
             if (driverVehicleType) driverVehicleType.value = val;
+            if (driverVehicleModel) {
+                driverVehicleModel.placeholder = val === "auto"
+                    ? "e.g. Bajaj RE or Piaggio Ape"
+                    : "e.g. Hero Splendor or Honda Activa";
+            }
         });
+    });
+
+    // Prevent clicking Terms / Privacy links from toggling the agreement checkbox
+    document.querySelectorAll('.wizard-agreement-row a').forEach(link => {
+        link.addEventListener('click', (e) => e.stopPropagation());
     });
 }
 
@@ -1357,7 +1413,7 @@ async function handlePhase5Submit() {
     const email = (regEmailInput.value || "").trim().toLowerCase();
     const gender = regGenderInput?.value || "Male";
     const password = regPasswordInput.value;
-    const vehicleType = driverVehicleType.value || "bike";
+    const vehicleType = driverVehicleType.value || "auto";
     const vehicleNumber = driverVehicleNumber.value.trim().toUpperCase();
     const vehicleModel = driverVehicleModel.value.trim();
     const drivingLicenseNumber = driverLicenseNumber.value.trim().toUpperCase();

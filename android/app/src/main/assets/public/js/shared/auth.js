@@ -159,6 +159,7 @@ function getCachedProfile() {
 function cacheProfile(profile) {
     const { createdAt, cachedAt, ...cacheableProfile } = profile;
     window.LIPHTUP_USER_ROLE = profile?.role || "passenger";
+    window.LIPHTUP_USER_PROFILE = profile || null;
     if (window.LiphtUpNative && typeof window.LiphtUpNative.setUserRole === 'function') {
         window.LiphtUpNative.setUserRole(profile?.role || "");
     }
@@ -176,8 +177,9 @@ function cacheProfile(profile) {
 
 function clearCachedProfile() {
     window.LIPHTUP_USER_ROLE = "";
+    window.LIPHTUP_USER_PROFILE = null;
     try {
-        sessionStorage.removeItem(PROFILE_CACHE_KEY);
+        sessionStorage.removeItem(PROFILE_CACHE_KEY); try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch (_) {}
         localStorage.removeItem(PROFILE_CACHE_KEY);
     } catch {
         // Ignore storage failures; Firebase sign-out is the important operation.
@@ -244,7 +246,15 @@ function renderSession(profile) {
 }
 
 function dispatchSessionReady(profile) {
-    if (sessionReadyDispatched) return;
+    if (profile) {
+        window.LIPHTUP_USER_PROFILE = profile;
+    }
+    if (sessionReadyDispatched) {
+        if (profile) {
+            window.dispatchEvent(new CustomEvent('user-profile-updated', { detail: profile }));
+        }
+        return;
+    }
     sessionReadyDispatched = true;
     const role = profile?.role || "passenger";
     if (window.LiphtUpNative && typeof window.LiphtUpNative.setUserRole === 'function') {
@@ -295,8 +305,14 @@ function bootstrapFromCache() {
 
     const cachedProfile = getCachedProfile();
     if (!cachedProfile) return;
+    window.LIPHTUP_USER_PROFILE = cachedProfile;
     renderSession(cachedProfile);
-    dispatchSessionReady(cachedProfile);
+    // Defer event dispatch so sibling/importer module scripts finish registering listeners.
+    setTimeout(() => {
+        if (window.LIPHTUP_USER_PROFILE) {
+            dispatchSessionReady(window.LIPHTUP_USER_PROFILE);
+        }
+    }, 0);
 }
 
 import { stopDriverTracking } from '../platform/geolocation.js';
@@ -360,7 +376,8 @@ onAuthStateChanged(auth, async (user) => {
             return;
         }
 
-        const profile = userDocSnap.data();
+        const rawProfile = userDocSnap.data() || {};
+        const profile = { ...rawProfile, uid: rawProfile.uid || user.uid };
         cacheProfile(profile);
 
         // Always dispatch session ready so role and events are synced on all pages

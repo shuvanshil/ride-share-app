@@ -1,15 +1,15 @@
-import { watchAdminAuth, loginAdmin, logoutAdmin, adminGet, adminPatch, adminPost, adminDelete, refreshAdminToken, beginAdminBusy, setActiveAdminSectionBusy, clearAdminCache } from "./admin-api.js?v=2.7.0";
-import { showTablerConfirm, showTablerPrompt } from "./admin-confirm.js?v=2.7.0";
-import { DataTable } from "./data-table.js?v=2.7.0";
-import { showReadOnlyDrawer, showFormDrawer, closeDrawer } from "./admin-drawer.js?v=2.7.0";
-import { startLiveFeed, stopLiveFeed, trackRideOnMap, stopTracking, openLiveRideMapModal, closeLiveRideMapModal, renderRideMap } from "./admin-live.js?v=2.7.0";
-import { toast } from "./admin-toast.js?v=2.7.0";
-import { loadSafety, refreshSafetyBadge, startSosRealtimeAlerts, openSosDetailDrawer, openReportDetailDrawer } from "./admin-safety.js?v=2.7.0";
-import { initAdminPayments, loadAdminPayments, loadAdminPassengerWallets, initAdminWalletCredit } from "./admin-payments.js?v=2.7.0";
-import { loadPermissions, initPermissionsModal } from "./admin-permissions.js?v=2.7.0";
-import { initAdminCoupons, loadAdminCoupons } from "./admin-coupons.js?v=2.7.0";
-import { initAdminReports, loadAdminReports } from "./admin-reports.js?v=2.7.0";
-import { loadGlobalNotices, initGlobalNoticesAdminEvents } from "./admin-global-notices.js?v=2.7.0";
+import { watchAdminAuth, loginAdmin, logoutAdmin, adminGet, adminPatch, adminPost, adminDelete, refreshAdminToken, beginAdminBusy, setActiveAdminSectionBusy, clearAdminCache } from "./admin-api.js?v=2.7.1";
+import { showTablerConfirm, showTablerPrompt } from "./admin-confirm.js?v=2.7.1";
+import { DataTable } from "./data-table.js?v=2.7.1";
+import { showReadOnlyDrawer, showFormDrawer, closeDrawer } from "./admin-drawer.js?v=2.7.1";
+import { startLiveFeed, stopLiveFeed, trackRideOnMap, stopTracking, openLiveRideMapModal, closeLiveRideMapModal, renderRideMap } from "./admin-live.js?v=2.7.1";
+import { toast } from "./admin-toast.js?v=2.7.1";
+import { loadSafety, refreshSafetyBadge, startSosRealtimeAlerts, openSosDetailDrawer, openReportDetailDrawer } from "./admin-safety.js?v=2.7.1";
+import { initAdminPayments, loadAdminPayments, loadAdminPassengerWallets, initAdminWalletCredit } from "./admin-payments.js?v=2.7.1";
+import { loadPermissions, initPermissionsModal } from "./admin-permissions.js?v=2.7.1";
+import { initAdminCoupons, loadAdminCoupons } from "./admin-coupons.js?v=2.7.1";
+import { initAdminReports, loadAdminReports } from "./admin-reports.js?v=2.7.1";
+import { loadGlobalNotices, initGlobalNoticesAdminEvents } from "./admin-global-notices.js?v=2.7.1";
 
 const $ = (id) => document.getElementById(id);
 

@@ -13,6 +13,8 @@ import { signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth
 import { showAlert, showConfirm } from '../shared/dialog.js';
 import { showSkeleton, setButtonBusy } from '../shared/loading.js';
 import { waitForAuth } from '../shared/auth.js';
+import { unregisterDevicePushToken } from '../platform/notifications.js';
+import { stopDriverTracking } from '../platform/geolocation.js';
 import { t } from '../shared/i18n.js';
 
 const UNCLEAR_LOCATION_LABELS = new Set(["current location", "current", "my location", "pinned pickup", "pinned destination"]);
@@ -201,6 +203,25 @@ function getDefaultAvatarUrl(profile = {}) {
     return "assets/icons/webicons/avatar-male.png";
 }
 
+let sideDrawerBound = false;
+
+function applyAvatarImage(imgEl, finalPhotoUrl, fallbackUrl) {
+    if (!imgEl) return;
+    imgEl.dataset.fallbackApplied = "";
+    imgEl.onerror = () => {
+        if (imgEl.dataset.fallbackApplied === "1") {
+            imgEl.style.display = 'none';
+            if (imgEl.nextElementSibling) imgEl.nextElementSibling.style.display = 'inline-block';
+            return;
+        }
+        imgEl.dataset.fallbackApplied = "1";
+        imgEl.src = fallbackUrl;
+    };
+    imgEl.src = finalPhotoUrl;
+    imgEl.style.display = 'block';
+    if (imgEl.nextElementSibling) imgEl.nextElementSibling.style.display = 'none';
+}
+
 function setupSideDrawer(profile) {
     const trigger = document.getElementById('profile-menu-trigger');
     const drawer = document.getElementById('side-drawer');
@@ -234,26 +255,14 @@ function setupSideDrawer(profile) {
     const fallbackUrl = getDefaultAvatarUrl(profile);
     const finalPhotoUrl = validPhotoUrl || fallbackUrl;
 
-    if (headerImg) {
-        headerImg.src = finalPhotoUrl;
-        headerImg.style.display = 'block';
-        if (headerImg.nextElementSibling) headerImg.nextElementSibling.style.display = 'none';
-        headerImg.onerror = () => {
-            if (headerImg.src !== fallbackUrl) headerImg.src = fallbackUrl;
-        };
-    }
-
-    if (drawerImg) {
-        drawerImg.src = finalPhotoUrl;
-        drawerImg.style.display = 'block';
-        if (drawerImg.nextElementSibling) drawerImg.nextElementSibling.style.display = 'none';
-        drawerImg.onerror = () => {
-            if (drawerImg.src !== fallbackUrl) drawerImg.src = fallbackUrl;
-        };
-    }
+    applyAvatarImage(headerImg, finalPhotoUrl, fallbackUrl);
+    applyAvatarImage(drawerImg, finalPhotoUrl, fallbackUrl);
 
     if (drawerName) drawerName.textContent = profile.name || profile.displayName || "User";
     if (drawerPhone) drawerPhone.textContent = profile.phone || "";
+
+    if (sideDrawerBound) return;
+    sideDrawerBound = true;
 
     trigger.addEventListener('click', () => {
         drawer.classList.remove('d-none');
@@ -299,6 +308,13 @@ function setupSideDrawer(profile) {
                 }
             }
             sessionStorage.clear();
+            try { localStorage.removeItem('liphtup_user_profile'); } catch (_) {}
+            try { stopDriverTracking(); } catch (_) {}
+            try {
+                if (window.LiphtUpNative && typeof window.LiphtUpNative.setUserRole === 'function') window.LiphtUpNative.setUserRole('');
+                if (window.LiphtUpNativeStatus && typeof window.LiphtUpNativeStatus.setUserRole === 'function') window.LiphtUpNativeStatus.setUserRole('');
+            } catch (_) {}
+            await unregisterDevicePushToken().catch(() => {});
             await signOut(auth);
         } catch (err) {
             console.warn("Logout error:", err);
@@ -849,12 +865,28 @@ updateGreeting();
 updateDynamicSubGreeting();
 initOurServices();
 
-window.addEventListener('user-session-ready', (event) => {
-    const profile = event.detail || {};
+let initializedSessionUid = null;
+
+function applyUserSession(profile = {}, { reloadSavedPlaces = false } = {}) {
     if (profile.role === "driver" || !profile.uid) return;
     currentUid = profile.uid;
     updateGreeting(profile.name || profile.displayName);
     updateDynamicSubGreeting();
     setupSideDrawer(profile);
-    initSavedPlaces(profile.uid);
+    if (reloadSavedPlaces || initializedSessionUid !== profile.uid) {
+        initializedSessionUid = profile.uid;
+        initSavedPlaces(profile.uid);
+    }
+}
+
+window.addEventListener('user-session-ready', (event) => {
+    applyUserSession(event.detail || {});
 });
+
+window.addEventListener('user-profile-updated', (event) => {
+    applyUserSession(event.detail || {});
+});
+
+if (window.LIPHTUP_USER_PROFILE) {
+    applyUserSession(window.LIPHTUP_USER_PROFILE);
+}

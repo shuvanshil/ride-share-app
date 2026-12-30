@@ -1,8 +1,8 @@
-import { adminGet, adminPatch, adminPost, adminDelete } from "./admin-api.js?v=2.7.0";
-import { showTablerConfirm } from "./admin-confirm.js?v=2.7.0";
-import { toast } from "./admin-toast.js?v=2.7.0";
-import { showReadOnlyDrawer, closeDrawer } from "./admin-drawer.js?v=2.7.0";
-import { renderRideMap, stopTracking } from "./admin-live.js?v=2.7.0";
+import { adminGet, adminPatch, adminPost, adminDelete } from "./admin-api.js?v=2.7.1";
+import { showTablerConfirm } from "./admin-confirm.js?v=2.7.1";
+import { toast } from "./admin-toast.js?v=2.7.1";
+import { showReadOnlyDrawer, closeDrawer } from "./admin-drawer.js?v=2.7.1";
+import { renderRideMap, stopTracking } from "./admin-live.js?v=2.7.1";
 import { db, auth } from "../../js/platform/firebase-init.js";
 import { collection, limit, onSnapshot, orderBy, query, where } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 

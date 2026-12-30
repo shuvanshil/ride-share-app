@@ -158,3 +158,149 @@
     cursor: not-allowed;
     pointer-events: none;
 }
+
+.driver-status-btn-secondary {
+    background: #F1F5F9;
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+}
+
+.driver-status-btn-secondary:hover,
+.driver-status-btn-secondary:focus {
+    background: #E2E8F0;
+    color: #0F172A;
+}
+
+.driver-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-top: 6px;
+}
+
+.driver-status-pill.is-pending { background: #FEF3C7; color: #92400E; }
+.driver-status-pill.is-approved { background: #DCFCE7; color: #166534; }
+.driver-status-pill.is-rejected { background: #FEE2E2; color: #991B1B; }
+.driver-status-pill.is-suspended { background: #FFEDD5; color: #9A3412; }
+.driver-status-pill.is-blocked { background: #FEE2E2; color: #7F1D1D; }
+
+.driver-status-title {
+    margin-top: 10px;
+}
+
+.driver-status-reason-box.is-suspended {
+    background: #FFF7ED;
+    border-color: #FFEDD5;
+}
+
+.driver-status-reason-box.is-suspended .driver-status-reason-title {
+    color: #9A3412;
+}
+
+.driver-status-reason-box.is-suspended .driver-status-reason-text {
+    color: #7C2D12;
+}
+
+.driver-status-steps {
+    width: 100%;
+    margin-top: 18px;
+    padding: 14px 16px;
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+    box-sizing: border-box;
+}
+
+.driver-status-step {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.87rem;
+    color: #64748B;
+    font-weight: 500;
+}
+
+.driver-status-step-dot {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2px solid #CBD5E1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    font-weight: 800;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.driver-status-step.is-done {
+    color: #166534;
+    font-weight: 600;
+}
+
+.driver-status-step.is-done .driver-status-step-dot {
+    background: #16A34A;
+    border-color: #16A34A;
+    color: #FFFFFF;
+}
+
+.driver-status-step.is-active {
+    color: #92400E;
+    font-weight: 700;
+}
+
+.driver-status-step.is-active .driver-status-step-dot {
+    border-color: #F59E0B;
+    background: #FEF3C7;
+    animation: luStatusPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes luStatusPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45); }
+    50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0); }
+}
+
+.driver-status-footer-links {
+    margin-top: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 0.85rem;
+}
+
+.driver-status-link {
+    color: #475569;
+    font-weight: 600;
+    text-decoration: none;
+    transition: color 0.15s ease;
+}
+
+.driver-status-link:hover {
+    color: #0F172A;
+    text-decoration: underline;
+}
+
+.driver-status-link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: inherit;
+}
+
+.driver-status-dot {
+    color: #CBD5E1;
+}

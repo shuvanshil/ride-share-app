@@ -206,7 +206,7 @@ function renderFareOptions(quote) {
     if (headingCopy) {
         headingCopy.innerText = quote.is_night_fare
             ? t('services.night_fare_applied', "Night fare applies from 10:00 PM to 4:30 AM.")
-            : t('services.vehicle_locked', "Vehicle locked for your active ride.");
+            : t('services.calculated_road_distance', "Fares use the calculated road distance.");
     }
     const availWrapper = document.getElementById('availability-card-wrapper');
     if (availWrapper) availWrapper.classList.remove('d-none');

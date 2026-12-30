@@ -2,8 +2,17 @@ let deferredInstallPrompt = null;
 const PWA_SCRIPT_URL = document.currentScript?.src || new URL('js/shared/pwa.js', window.location.origin).href;
 const APP_BASE_URL = new URL('../../', PWA_SCRIPT_URL);
 
+function isNativeCapacitorApp() {
+    return Boolean(
+        window.LIPHTUP_IS_NATIVE
+        || (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform())
+        || window.location.protocol === 'capacitor:'
+    );
+}
+
 function isStandalone() {
-    return window.matchMedia('(display-mode: standalone)').matches
+    return isNativeCapacitorApp()
+        || window.matchMedia('(display-mode: standalone)').matches
         || window.navigator.standalone === true;
 }
 
@@ -115,11 +124,25 @@ window.addEventListener('appinstalled', () => {
 
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
+        if (isNativeCapacitorApp() && 'caches' in window) {
+            // Purge any stale asset caches from previous APK versions while preserving role cache
+            caches.keys().then((keys) => {
+                keys.forEach((k) => {
+                    if (k !== 'liphtup-user-role-cache') {
+                        caches.delete(k).catch(() => {});
+                    }
+                });
+            }).catch(() => {});
+        }
         // Service Worker is required for the Notification API showNotification method.
         const serviceWorkerUrl = new URL('sw.js', APP_BASE_URL);
-        navigator.serviceWorker.register(serviceWorkerUrl.href, { scope: APP_BASE_URL.pathname }).catch((error) => {
-            console.warn('LiphtUp service worker registration failed:', error);
-        });
+        navigator.serviceWorker.register(serviceWorkerUrl.href, { scope: APP_BASE_URL.pathname })
+            .then((reg) => {
+                reg?.update?.().catch(() => {});
+            })
+            .catch((error) => {
+                console.warn('LiphtUp service worker registration failed:', error);
+            });
     });
 }
 
