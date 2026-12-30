@@ -405,14 +405,6 @@ document.getElementById('emergency-contact-form')?.addEventListener('submit', as
 // ==========================================
 // FEATURE 3: REPORT A SAFETY CONCERN & ACTIONS
 // ==========================================
-document.getElementById('safety-center-share-btn')?.addEventListener('click', () => {
-    if (typeof window.LiphtUpShareInvite === 'function') {
-        window.LiphtUpShareInvite();
-    } else {
-        shareLiphtUp();
-    }
-});
-
 document.getElementById('safety-get-help-btn')?.addEventListener('click', () => {
     window.location.href = 'tel:112';
 });
