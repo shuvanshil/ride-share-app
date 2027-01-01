@@ -2391,7 +2391,7 @@ def update_driver(
                 body=n_body,
                 url=f"{app_url}/driver.html",
                 channel_id=CHANNEL_DEFAULT,
-                tag=f"driver-status-{body.action}-{uid}",
+                tag=f"driver-approved-{uid}" if body.action == "approve" else f"driver-status-{body.action}-{uid}",
                 extra_data={"type": ev_type, "driverId": uid},
                 fallback_inapp=True,
                 is_driver=True,

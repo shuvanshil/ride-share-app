@@ -115,18 +115,22 @@ def test_send_payment_notification_fcm_with_admin_app():
     mock_messaging = MagicMock()
     mock_app = MagicMock()
 
-    with patch("api.routers.driver_payments.get_messaging", return_value=mock_messaging), \
-         patch("api.routers.driver_payments.get_admin_app", return_value=mock_app):
+    with patch("api.core.notifications.send_user_notification") as mock_send:
         _send_payment_notification(mock_db, "drv_1", "submitted", 140)
-        assert mock_messaging.send.called
-        call_kwargs = mock_messaging.send.call_args[1]
-        assert call_kwargs.get("app") == mock_app
+        assert mock_send.called
+        kw = mock_send.call_args[1]
+        assert kw["user_id"] == "drv_1"
+        assert kw["event_type"] == "payment_submitted"
+        assert kw["channel_id"] == "liphtup_wallet_channel"
+        assert kw["is_driver"] is True
 
         _send_payment_notification(mock_db, "drv_1", "approved", 140)
-        assert mock_messaging.send.call_count == 2
+        assert mock_send.call_count == 2
+        assert mock_send.call_args[1]["event_type"] == "payment_verified"
 
         _send_payment_notification(mock_db, "drv_1", "declined", 140, reason="Blurry receipt")
-        assert mock_messaging.send.call_count == 3
+        assert mock_send.call_count == 3
+        assert mock_send.call_args[1]["event_type"] == "payment_declined"
 
 
 def test_payment_decline_and_resubmit_workflow():
