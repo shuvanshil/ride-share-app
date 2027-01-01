@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, Query, Request
 
+from ..core.admin import require_admin
 from ..core.auth import current_user
 from ..core.errors import ApiError
 from ..core.firebase import get_admin_app
@@ -30,7 +31,7 @@ def _get_db():
 
 
 @router.post("/nudge")
-def nudge_dispatch_endpoint() -> dict[str, Any]:
+def nudge_dispatch_endpoint(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     """Trigger an immediate dispatch runner matching pass."""
     db = _get_db()
     result = run_dispatch(db, force=False)
@@ -38,7 +39,7 @@ def nudge_dispatch_endpoint() -> dict[str, Any]:
 
 
 @router.post("/sweep")
-def sweep_dispatch_endpoint() -> dict[str, Any]:
+def sweep_dispatch_endpoint(admin_user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     """Trigger an immediate dispatch sweeper maintenance pass."""
     db = _get_db()
     result = run_dispatch_sweeper(db)

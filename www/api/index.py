@@ -15,7 +15,7 @@ if str(_ROOT_DIR) not in sys.path:
 if str(_API_DIR) not in sys.path:
     sys.path.insert(0, str(_API_DIR))
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -60,10 +60,9 @@ class ForceCORSMiddleware(BaseHTTPMiddleware):
             except Exception as e:
                 import traceback
                 traceback.print_exc()
-                err_msg = str(e) if str(e) else "Internal server error"
                 response = JSONResponse(
                     status_code=500,
-                    content={"error": err_msg}
+                    content={"error": "Internal server error"}
                 )
 
         # Inject CORS headers into EVERY response
@@ -190,6 +189,18 @@ import os
 if not os.getenv("VERCEL"):
     _sweeper_thread = threading.Thread(target=_bg_scheduled_ride_sweeper, daemon=True)
     _sweeper_thread.start()
+
+@app.get("/api/notices/active")
+@app.get("/notices/active")
+def get_public_active_notice(
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Public user-facing active notice endpoint.
+
+    `/api/admin/notices/active` remains mounted as a backward-compatible alias
+    for older APK versions.
+    """
+    return admin.get_active_notice_for_client(authorization=authorization)
 
 @app.get("/api/health")
 @app.get("/health")

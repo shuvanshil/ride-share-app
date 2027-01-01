@@ -1,4 +1,4 @@
-import { watchAdminAuth, loginAdmin, logoutAdmin, adminGet, adminPatch, adminPost, adminDelete, refreshAdminToken, beginAdminBusy, setActiveAdminSectionBusy, clearAdminCache } from "./admin-api.js?v=2.7.1";
+import { watchAdminAuth, loginAdmin, logoutAdmin, adminGet, adminPatch, adminPost, adminDelete, refreshAdminToken, beginAdminBusy, setActiveAdminSectionBusy, clearAdminCache, createIdempotencyKey } from "./admin-api.js?v=2.7.1";
 import { showTablerConfirm, showTablerPrompt } from "./admin-confirm.js?v=2.7.1";
 import { DataTable } from "./data-table.js?v=2.7.1";
 import { showReadOnlyDrawer, showFormDrawer, closeDrawer } from "./admin-drawer.js?v=2.7.1";
@@ -2870,7 +2870,7 @@ function openAssignDriverModal(passenger) {
                     passenger_id: paxId,
                     driver_id: driverId,
                     ride_id: rideId || undefined,
-                });
+                }, { idempotencyKey: createIdempotencyKey("assign") });
                 toast(`Assigned driver to ${paxName}.`);
                 closeDrawer(true);
                 await loadLiveRides();
@@ -3878,7 +3878,7 @@ async function openPassengerDrawer(uid) {
                         amount,
                         tags: [tag],
                         description,
-                    });
+                    }, { idempotencyKey: createIdempotencyKey("credit") });
                     toast(res.message || `Granted ₹${amount} wallet credit.`);
                     openPassengerDrawer(uid);
                 } catch (err) {

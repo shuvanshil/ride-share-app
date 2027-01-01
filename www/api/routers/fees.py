@@ -701,7 +701,7 @@ def trigger_fee_reminders(
                 "url": dest_url,
                 "read": False,
                 "createdAt": curr.isoformat(),
-                "amount": payable_inr,
+                "amount": actionable_inr,
             })
             sent_count += 1
         except Exception:

@@ -42,6 +42,14 @@ export async function refreshAdminToken() {
     await user.getIdToken(true);
 }
 
+export function createIdempotencyKey(prefix = "adm") {
+    const safePrefix = String(prefix || "adm").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || "adm";
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return `${safePrefix}_${crypto.randomUUID()}`;
+    }
+    return `${safePrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function handleResponse(response) {
     let data;
     try {
@@ -50,6 +58,9 @@ async function handleResponse(response) {
         data = {};
     }
     if (!response.ok) {
+        if (response.status === 401 && typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("admin-session-expired", { detail: { status: 401 } }));
+        }
         throw new Error(data.error || `Request failed (${response.status}).`);
     }
     return data;
@@ -193,18 +204,19 @@ export async function adminPatch(path, body, { busyLabel = "Updating record..." 
     }
 }
 
-export async function adminPost(path, body = {}, { busyLabel = "Processing action..." } = {}) {
+export async function adminPost(path, body = {}, { busyLabel = "Processing action...", idempotencyKey = "" } = {}) {
     const doneBusy = beginAdminBusy(busyLabel);
+    const extraHeaders = idempotencyKey ? { "X-Idempotency-Key": String(idempotencyKey) } : {};
     try {
         let response = await fetch(`/api/admin${path}`, {
             method: "POST",
-            headers: { ...(await authHeader()), "Content-Type": "application/json" },
+            headers: { ...(await authHeader()), "Content-Type": "application/json", ...extraHeaders },
             body: JSON.stringify(body),
         });
         if (response.status === 401 || response.status === 403) {
             response = await fetch(`/api/admin${path}`, {
                 method: "POST",
-                headers: { ...(await authHeader(true)), "Content-Type": "application/json" },
+                headers: { ...(await authHeader(true)), "Content-Type": "application/json", ...extraHeaders },
                 body: JSON.stringify(body),
             });
         }

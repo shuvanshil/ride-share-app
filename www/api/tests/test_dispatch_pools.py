@@ -453,7 +453,11 @@ class TestDispatchPoolsAndRunner(unittest.TestCase):
         self.db.collection("dispatchNotifyMe").document("notify_1").set(notify_data)
         self.db.collection("pendingRideRequests").document("notify_1").set(notify_data)
 
-        # Place nearby IDLE auto driver ~1 km away
+        # Place nearby IDLE auto driver ~1 km away (with approved/online user record)
+        self.db.collection("users").document("drv_nearby").set({
+            "verificationStatus": "approved",
+            "driverAvailability": "searching",
+        })
         DispatchPoolManager.sync_driver_dap(
             db=self.db,
             driver_id="drv_nearby",

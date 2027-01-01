@@ -1,4 +1,4 @@
-import { adminGet, adminPost, adminDelete } from './admin-api.js?v=2.7.1';
+import { adminGet, adminPost, adminDelete, createIdempotencyKey } from './admin-api.js?v=2.7.1';
 import { toast as showToast } from './admin-toast.js?v=2.7.1';
 import { showTablerConfirm } from './admin-confirm.js?v=2.7.1';
 import { storage, ref, getDownloadURL, listAll } from '../../js/platform/firebase-init.js';
@@ -1347,7 +1347,7 @@ async function handleSaveManualPayment(e) {
         };
 
         try {
-            await adminPost('/driver-payments/record-manual', payload);
+            await adminPost('/driver-payments/record-manual', payload, { idempotencyKey: createIdempotencyKey("manualpay") });
             showToast("Offline payment recorded and approved successfully!", "success");
             closeManualPayModal();
             await loadAdminPayments();
@@ -1863,7 +1863,7 @@ async function handleGrantCreditSubmit(e) {
                 amount,
                 tags: [tag],
                 description
-            });
+            }, { idempotencyKey: createIdempotencyKey("credit") });
             showToast(res.message || "Credits granted successfully!", "success");
             closeGrantCreditModal();
             await loadAdminPassengerWallets();
@@ -2245,7 +2245,7 @@ async function handleResolveSettlementSubmit(e) {
 
     await withButtonSpinner(submitBtn, async () => {
         try {
-            const res = await adminPost('/wallet/driver/resolve-settlement', { driverId, settlementId, adminNote });
+            const res = await adminPost('/wallet/driver/resolve-settlement', { driverId, settlementId, adminNote }, { idempotencyKey: createIdempotencyKey("settle") });
             showToast(`Settlement resolved! Deducted ₹${res.settlement?.settledAmount}. Wallet reset to zero.`, "success");
             closeResolveSettlementModal();
             await loadAdminDriverSettlements();

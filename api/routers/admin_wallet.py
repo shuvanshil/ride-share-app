@@ -9,12 +9,17 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, Header, Query
 from firebase_admin import firestore as fb_firestore
 from firebase_admin import messaging as fb_messaging
 from pydantic import BaseModel, Field
 
 from ..core.admin import require_admin, write_audit_log
+from ..core.admin_idempotency import (
+    claim_idempotency_key,
+    complete_idempotency_key,
+    release_idempotency_key,
+)
 from ..core.config import get_env
 from ..core.errors import ApiError
 from ..core.firebase import get_admin_app, get_firestore
@@ -368,46 +373,57 @@ def admin_get_passenger_transactions(
 @router.post("/passenger-credit")
 def admin_grant_credit(
     body: GrantPassengerCreditRequest = Body(...),
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     admin_user: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Grant promotional/bonus wallet credits to a passenger."""
     db = get_firestore()
 
-    # Determine amount in integer paise
-    if body.amountPaise is not None and body.amountPaise > 0:
-        amount_paise = int(body.amountPaise)
-    elif body.amount is not None and body.amount > 0:
-        amount_paise = inr_to_paise(body.amount)
-    else:
-        raise ApiError("Valid credit amount is required.", 400)
+    claim = claim_idempotency_key(db, "grant_credit", x_idempotency_key, admin_user.get("uid", ""))
+    if claim and claim.get("cached"):
+        return claim["response"]
 
-    # Clean tags
-    clean_tags = [t.strip() for t in body.tags if t and t.strip()]
-    if not clean_tags:
-        raise ApiError("At least one tag must be selected (e.g. 'Refund', 'Changes settlement', 'Conflict settlement', 'Bonus').", 400)
+    try:
+        # Determine amount in integer paise
+        if body.amountPaise is not None and body.amountPaise > 0:
+            amount_paise = int(body.amountPaise)
+        elif body.amount is not None and body.amount > 0:
+            amount_paise = inr_to_paise(body.amount)
+        else:
+            raise ApiError("Valid credit amount is required.", 400)
 
-    result = grant_passenger_credit(
-        db=db,
-        passenger_id=body.passengerId,
-        amount_paise=amount_paise,
-        tags=clean_tags,
-        description=body.description or "Promotional credit",
-        admin_user=admin_user,
-    )
+        # Clean tags
+        clean_tags = [t.strip() for t in body.tags if t and t.strip()]
+        if not clean_tags:
+            raise ApiError("At least one tag must be selected (e.g. 'Refund', 'Changes settlement', 'Conflict settlement', 'Bonus').", 400)
 
-    # Dispatches background push notification
-    tag_label = clean_tags[0] if clean_tags else "bonus"
-    _send_passenger_credit_push(
-        passenger_id=body.passengerId,
-        amount_inr=paise_to_inr_float(amount_paise),
-        tag_label=tag_label,
-    )
+        result = grant_passenger_credit(
+            db=db,
+            passenger_id=body.passengerId,
+            amount_paise=amount_paise,
+            tags=clean_tags,
+            description=body.description or "Promotional credit",
+            admin_user=admin_user,
+        )
 
-    return {
-        "ok": True,
-        "message": f"Successfully granted ₹{paise_to_inr_float(amount_paise):g} credits to passenger.",
-        "transaction": result,
-    }
+        # Dispatches background push notification
+        tag_label = clean_tags[0] if clean_tags else "bonus"
+        _send_passenger_credit_push(
+            passenger_id=body.passengerId,
+            amount_inr=paise_to_inr_float(amount_paise),
+            tag_label=tag_label,
+        )
+
+        response_payload = {
+            "ok": True,
+            "message": f"Successfully granted ₹{paise_to_inr_float(amount_paise):g} credits to passenger.",
+            "transaction": result,
+        }
+        complete_idempotency_key(claim, response_payload)
+        return response_payload
+    except Exception:
+        release_idempotency_key(claim)
+        raise
 
 
 @router.post("/passenger/reverse-credit")
@@ -557,6 +573,7 @@ def admin_create_driver_settlement(
 def admin_resolve_settlement(
     body: ResolveSettlementRequest = Body(...),
     settlement_id: Optional[str] = None,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     admin_user: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """
@@ -568,36 +585,46 @@ def admin_resolve_settlement(
     target_id = settlement_id or body.settlementId
     db = get_firestore()
 
-    if driver_id:
-        result = resolve_driver_full_wallet_balance(
-            db=db,
-            driver_id=driver_id,
-            admin_user=admin_user,
-            admin_note=body.adminNote,
-        )
-    elif target_id:
-        result = resolve_driver_settlement(
-            db=db,
-            settlement_id=target_id,
-            admin_user=admin_user,
-            admin_note=body.adminNote,
-        )
-    else:
-        raise ApiError("Either driverId or settlementId is required.", 400)
+    claim = claim_idempotency_key(db, "resolve_settlement", x_idempotency_key, admin_user.get("uid", ""))
+    if claim and claim.get("cached"):
+        return claim["response"]
 
-    # Dispatches background push notification to driver
-    _send_settlement_resolved_push(
-        driver_id=result["driverId"],
-        amount_inr=result["settledAmount"],
-        upi_id=result.get("upiIdSnapshot", ""),
-    )
+    try:
+        if driver_id:
+            result = resolve_driver_full_wallet_balance(
+                db=db,
+                driver_id=driver_id,
+                admin_user=admin_user,
+                admin_note=body.adminNote,
+            )
+        elif target_id:
+            result = resolve_driver_settlement(
+                db=db,
+                settlement_id=target_id,
+                admin_user=admin_user,
+                admin_note=body.adminNote,
+            )
+        else:
+            raise ApiError("Either driverId or settlementId is required.", 400)
 
-    return {
-        "ok": True,
-        "message": f"Settlement marked as resolved. ₹{result['settledAmount']:g} transferred and deducted from driver wallet.",
-        "result": result,
-        "settlement": result,
-    }
+        # Dispatches background push notification to driver
+        _send_settlement_resolved_push(
+            driver_id=result["driverId"],
+            amount_inr=result["settledAmount"],
+            upi_id=result.get("upiIdSnapshot", ""),
+        )
+
+        response_payload = {
+            "ok": True,
+            "message": f"Settlement marked as resolved. ₹{result['settledAmount']:g} transferred and deducted from driver wallet.",
+            "result": result,
+            "settlement": result,
+        }
+        complete_idempotency_key(claim, response_payload)
+        return response_payload
+    except Exception:
+        release_idempotency_key(claim)
+        raise
 
 
 @router.get("/driver/settlement-config")

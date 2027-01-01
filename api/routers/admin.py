@@ -3344,163 +3344,179 @@ WaitingPoolAssignBody = ManualAssignBody
 @router.post("/waiting-pools/assign")
 def assign_waiting_pool_passenger(
     body: ManualAssignBody,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     admin_user: dict[str, Any] = Depends(require_admin_or_super_admin),
 ) -> dict[str, Any]:
     db = _db()
-    now = now_utc()
-    now_ts = now.timestamp()
-    passenger_id = (body.passengerId or body.passenger_id or "").strip()
-    driver_id = (body.driverId or body.driver_id or "").strip()
-
-    if not passenger_id or not driver_id:
-        raise ApiError("Both passengerId and driverId are required.", 400)
-
-    # Fetch WPP entry if present
-    wpp_ref = db.collection("dispatchWPP").document(passenger_id)
-    wpp_snap = wpp_ref.get()
-    wpp_data = _doc_dict(wpp_snap) if wpp_snap.exists else {}
-
-    # Check if there is an existing pending/searching ride for this passenger
-    ride_id = (body.rideId or body.ride_id or wpp_data.get("ride_id") or "").strip()
-    ride_ref = None
-    ride_before: dict[str, Any] = {}
-    if ride_id:
-        candidate_ref = db.collection("rides").document(ride_id)
-        candidate_snap = candidate_ref.get()
-        if candidate_snap.exists:
-            ride_ref = candidate_ref
-            ride_before = _doc_dict(candidate_snap)
-
-    if ride_ref is None:
-        try:
-            pending_docs = list(
-                _stream(
-                    db.collection("rides")
-                    .where("passenger_id", "==", passenger_id)
-                    .where("status", "in", ["pending", "searching"])
-                    .limit(1)
-                )
-            )
-            if pending_docs:
-                ride_ref = pending_docs[0].reference
-                ride_before = _doc_dict(pending_docs[0])
-                ride_id = ride_before.get("id") or pending_docs[0].id
-        except Exception:
-            pass
-
-    if not wpp_snap.exists and ride_ref is None:
-        raise ApiError("Waiting passenger entry not found in pool or pending rides.", 404)
-
-    # Fetch driver & passenger user profiles
-    profiles = _batch_get_users(db, [passenger_id, driver_id])
-    drv_profile = profiles.get(driver_id, {})
-    dap_snap = db.collection("dispatchDAP").document(driver_id).get()
-    dap_data = _doc_dict(dap_snap) if dap_snap.exists else {}
-
-    if not drv_profile and not dap_data:
-        raise ApiError("Driver not found.", 404)
-
-    pax_profile = profiles.get(passenger_id, {})
-    d_name = drv_profile.get("name") or dap_data.get("name") or "Driver"
-    d_phone = drv_profile.get("phone") or dap_data.get("phone") or ""
-    v_num = (
-        drv_profile.get("vehicleNumber")
-        or drv_profile.get("vehicle_number")
-        or dap_data.get("vehicleNumber")
-        or dap_data.get("vehicle_number")
-        or ""
+    from ..core.admin_idempotency import (
+        claim_idempotency_key,
+        complete_idempotency_key,
+        release_idempotency_key,
     )
-    v_type = (
-        drv_profile.get("vehicleType")
-        or drv_profile.get("vehicle_type")
-        or dap_data.get("vehicleType")
-        or dap_data.get("vehicle_type")
-        or wpp_data.get("vehicle_type")
-        or ride_before.get("vehicle_type")
-        or "auto"
-    )
-    p_name = pax_profile.get("name") or wpp_data.get("name") or ride_before.get("passenger_name") or "Passenger"
-    p_phone = pax_profile.get("phone") or wpp_data.get("phone") or ride_before.get("passenger_phone") or ""
+    claim = claim_idempotency_key(db, "waiting_pool_assign", x_idempotency_key, admin_user.get("uid", ""))
+    if claim and claim.get("cached"):
+        return claim["response"]
 
-    pickup = wpp_data.get("pickup") or {}
-    drop = wpp_data.get("drop") or {}
-    wants_share = bool(wpp_data.get("wants_share") or ride_before.get("rideType") == "share")
-
-    ride_updates: dict[str, Any] = {
-        "status": "accepted",
-        "driver_id": driver_id,
-        "driver_name": d_name,
-        "driver_phone": d_phone,
-        "vehicle_number": v_num,
-        "vehicle_type": str(v_type).lower(),
-        "passenger_id": passenger_id,
-        "passenger_name": p_name,
-        "passenger_phone": p_phone,
-        "assignedByAdmin": True,
-        "assignedByAdminUid": admin_user.get("uid"),
-        "acceptedAt": fb_firestore.SERVER_TIMESTAMP,
-        "updatedAt": fb_firestore.SERVER_TIMESTAMP,
-    }
-
-    if ride_ref is not None:
-        ride_ref.set(ride_updates, merge=True)
-    else:
-        ride_ref = db.collection("rides").document()
-        ride_id = ride_ref.id
-        new_ride_doc = {
-            **ride_updates,
-            "rideType": "share" if wants_share else "single",
-            "pickup_name": pickup.get("name") or pickup.get("address") or "Pickup",
-            "pickup_lat": pickup.get("lat"),
-            "pickup_lng": pickup.get("lng"),
-            "drop_name": drop.get("name") or drop.get("address") or "Drop",
-            "drop_lat": drop.get("lat"),
-            "drop_lng": drop.get("lng"),
-            "fare": float(wpp_data.get("fare") or 0.0),
-            "createdAt": fb_firestore.SERVER_TIMESTAMP,
-        }
-        ride_ref.set(new_ride_doc)
-
-    # Remove passenger from dispatchWPP
-    if wpp_snap.exists:
-        try:
-            wpp_ref.delete()
-        except Exception:
-            pass
-
-    # Update driver state in dispatchDAP and driverPresence
-    if dap_snap.exists:
-        try:
-            db.collection("dispatchDAP").document(driver_id).set(
-                {"state": "BUSY", "updated_at": now_ts}, merge=True
-            )
-        except Exception:
-            pass
     try:
-        db.collection("driverPresence").document(driver_id).set(
-            {"driverAvailability": "busy", "updatedAt": fb_firestore.SERVER_TIMESTAMP}, merge=True
-        )
-    except Exception:
-        pass
+        now = now_utc()
+        now_ts = now.timestamp()
+        passenger_id = (body.passengerId or body.passenger_id or "").strip()
+        driver_id = (body.driverId or body.driver_id or "").strip()
 
-    write_audit_log(
-        admin_user,
-        "dispatch.manual_assign",
-        "waiting_pool",
-        passenger_id,
-        wpp_data or ride_before,
-        {"driverId": driver_id, "rideId": ride_id, "status": "accepted"},
-        body.notes or f"Manually assigned driver {d_name} ({driver_id}) to passenger {p_name} ({passenger_id})",
-    )
-    return {
-        "ok": True,
-        "rideId": ride_id,
-        "passengerId": passenger_id,
-        "driverId": driver_id,
-        "driverName": d_name,
-        "passengerName": p_name,
-        "message": f"Driver {d_name} assigned to {p_name}.",
-    }
+        if not passenger_id or not driver_id:
+            raise ApiError("Both passengerId and driverId are required.", 400)
+
+        # Fetch WPP entry if present
+        wpp_ref = db.collection("dispatchWPP").document(passenger_id)
+        wpp_snap = wpp_ref.get()
+        wpp_data = _doc_dict(wpp_snap) if wpp_snap.exists else {}
+
+        # Check if there is an existing pending/searching ride for this passenger
+        ride_id = (body.rideId or body.ride_id or wpp_data.get("ride_id") or "").strip()
+        ride_ref = None
+        ride_before: dict[str, Any] = {}
+        if ride_id:
+            candidate_ref = db.collection("rides").document(ride_id)
+            candidate_snap = candidate_ref.get()
+            if candidate_snap.exists:
+                ride_ref = candidate_ref
+                ride_before = _doc_dict(candidate_snap)
+
+        if ride_ref is None:
+            try:
+                pending_docs = list(
+                    _stream(
+                        db.collection("rides")
+                        .where("passenger_id", "==", passenger_id)
+                        .where("status", "in", ["pending", "searching"])
+                        .limit(1)
+                    )
+                )
+                if pending_docs:
+                    ride_ref = pending_docs[0].reference
+                    ride_before = _doc_dict(pending_docs[0])
+                    ride_id = ride_before.get("id") or pending_docs[0].id
+            except Exception:
+                pass
+
+        if not wpp_snap.exists and ride_ref is None:
+            raise ApiError("Waiting passenger entry not found in pool or pending rides.", 404)
+
+        # Fetch driver & passenger user profiles
+        profiles = _batch_get_users(db, [passenger_id, driver_id])
+        drv_profile = profiles.get(driver_id, {})
+        dap_snap = db.collection("dispatchDAP").document(driver_id).get()
+        dap_data = _doc_dict(dap_snap) if dap_snap.exists else {}
+
+        if not drv_profile and not dap_data:
+            raise ApiError("Driver not found.", 404)
+
+        pax_profile = profiles.get(passenger_id, {})
+        d_name = drv_profile.get("name") or dap_data.get("name") or "Driver"
+        d_phone = drv_profile.get("phone") or dap_data.get("phone") or ""
+        v_num = (
+            drv_profile.get("vehicleNumber")
+            or drv_profile.get("vehicle_number")
+            or dap_data.get("vehicleNumber")
+            or dap_data.get("vehicle_number")
+            or ""
+        )
+        v_type = (
+            drv_profile.get("vehicleType")
+            or drv_profile.get("vehicle_type")
+            or dap_data.get("vehicleType")
+            or dap_data.get("vehicle_type")
+            or wpp_data.get("vehicle_type")
+            or ride_before.get("vehicle_type")
+            or "auto"
+        )
+        p_name = pax_profile.get("name") or wpp_data.get("name") or ride_before.get("passenger_name") or "Passenger"
+        p_phone = pax_profile.get("phone") or wpp_data.get("phone") or ride_before.get("passenger_phone") or ""
+
+        pickup = wpp_data.get("pickup") or {}
+        drop = wpp_data.get("drop") or {}
+        wants_share = bool(wpp_data.get("wants_share") or ride_before.get("rideType") == "share")
+
+        ride_updates: dict[str, Any] = {
+            "status": "accepted",
+            "driver_id": driver_id,
+            "driver_name": d_name,
+            "driver_phone": d_phone,
+            "vehicle_number": v_num,
+            "vehicle_type": str(v_type).lower(),
+            "passenger_id": passenger_id,
+            "passenger_name": p_name,
+            "passenger_phone": p_phone,
+            "assignedByAdmin": True,
+            "assignedByAdminUid": admin_user.get("uid"),
+            "acceptedAt": fb_firestore.SERVER_TIMESTAMP,
+            "updatedAt": fb_firestore.SERVER_TIMESTAMP,
+        }
+
+        if ride_ref is not None:
+            ride_ref.set(ride_updates, merge=True)
+        else:
+            ride_ref = db.collection("rides").document()
+            ride_id = ride_ref.id
+            new_ride_doc = {
+                **ride_updates,
+                "rideType": "share" if wants_share else "single",
+                "pickup_name": pickup.get("name") or pickup.get("address") or "Pickup",
+                "pickup_lat": pickup.get("lat"),
+                "pickup_lng": pickup.get("lng"),
+                "drop_name": drop.get("name") or drop.get("address") or "Drop",
+                "drop_lat": drop.get("lat"),
+                "drop_lng": drop.get("lng"),
+                "fare": float(wpp_data.get("fare") or 0.0),
+                "createdAt": fb_firestore.SERVER_TIMESTAMP,
+            }
+            ride_ref.set(new_ride_doc)
+
+        # Remove passenger from dispatchWPP
+        if wpp_snap.exists:
+            try:
+                wpp_ref.delete()
+            except Exception:
+                pass
+
+        # Update driver state in dispatchDAP and driverPresence
+        if dap_snap.exists:
+            try:
+                db.collection("dispatchDAP").document(driver_id).set(
+                    {"state": "BUSY", "updated_at": now_ts}, merge=True
+                )
+            except Exception:
+                pass
+        try:
+            db.collection("driverPresence").document(driver_id).set(
+                {"driverAvailability": "busy", "updatedAt": fb_firestore.SERVER_TIMESTAMP}, merge=True
+            )
+        except Exception:
+            pass
+
+        write_audit_log(
+            admin_user,
+            "dispatch.manual_assign",
+            "waiting_pool",
+            passenger_id,
+            wpp_data or ride_before,
+            {"driverId": driver_id, "rideId": ride_id, "status": "accepted"},
+            body.notes or f"Manually assigned driver {d_name} ({driver_id}) to passenger {p_name} ({passenger_id})",
+        )
+        response_payload = {
+            "ok": True,
+            "rideId": ride_id,
+            "passengerId": passenger_id,
+            "driverId": driver_id,
+            "driverName": d_name,
+            "passengerName": p_name,
+            "message": f"Driver {d_name} assigned to {p_name}.",
+        }
+        complete_idempotency_key(claim, response_payload)
+        return response_payload
+    except Exception:
+        release_idempotency_key(claim)
+        raise
 
 
 @router.delete("/waiting-pools/passengers/{passenger_id}")

@@ -11,11 +11,16 @@ import datetime
 import logging
 import urllib.parse
 
-from fastapi import APIRouter, Depends, Query, Body
+from fastapi import APIRouter, Depends, Header, Query, Body
 from pydantic import BaseModel
 
 from ..core.auth import current_user
 from ..core.admin import require_admin, write_audit_log, now_utc
+from ..core.admin_idempotency import (
+    claim_idempotency_key,
+    complete_idempotency_key,
+    release_idempotency_key,
+)
 from ..core.config import get_env
 from ..core.errors import ApiError
 from ..core.firebase import get_admin_app, get_firestore, get_messaging, get_storage_bucket
@@ -958,108 +963,119 @@ def admin_clear_pause_settings(
 @admin_router.post("/record-manual")
 def admin_record_manual_payment(
     body: AdminRecordManualPaymentRequest = Body(...),
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
     admin_user: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Record an offline/manual payment on behalf of a driver."""
     db = get_firestore()
-    driver_uid = body.driverId.strip()
-    profile = _get_driver_profile(db, driver_uid)
+    claim = claim_idempotency_key(db, "record_manual_payment", x_idempotency_key, admin_user.get("uid", ""))
+    if claim and claim.get("cached"):
+        return claim["response"]
 
-    admin_email = admin_user.get("email") or admin_user.get("uid", "admin")
-    now = get_ist_now()
+    try:
+        driver_uid = body.driverId.strip()
+        profile = _get_driver_profile(db, driver_uid)
 
-    # Determine amount
-    from ..core.fee_engine import get_driver_fee_summary, allocate_manual_fee_payment
-    fee_summary = get_driver_fee_summary(db, driver_uid)
-    selected_days = [str(d).strip() for d in (body.selectedDays or []) if str(d).strip()]
+        admin_email = admin_user.get("email") or admin_user.get("uid", "admin")
+        now = get_ist_now()
 
-    amount_inr = body.amount
-    if selected_days:
-        selected_set = set(selected_days)
-        selected_paise = sum(
-            int(f.get("remaining_paise") or 0)
-            for f in (fee_summary.get("fees") or [])
-            if str(f.get("serviceDate") or "").strip() in selected_set
-            and str(f.get("status") or "").upper() not in ("PAID", "UNDER_REVIEW")
+        # Determine amount
+        from ..core.fee_engine import get_driver_fee_summary, allocate_manual_fee_payment
+        fee_summary = get_driver_fee_summary(db, driver_uid)
+        selected_days = [str(d).strip() for d in (body.selectedDays or []) if str(d).strip()]
+
+        amount_inr = body.amount
+        if selected_days:
+            selected_set = set(selected_days)
+            selected_paise = sum(
+                int(f.get("remaining_paise") or 0)
+                for f in (fee_summary.get("fees") or [])
+                if str(f.get("serviceDate") or "").strip() in selected_set
+                and str(f.get("status") or "").upper() not in ("PAID", "UNDER_REVIEW")
+            )
+            if selected_paise > 0:
+                amount_inr = selected_paise / 100.0
+        elif amount_inr is None or amount_inr <= 0:
+            amount_inr = fee_summary.get("payable_inr") or 0.0
+
+        if amount_inr is None or amount_inr <= 0:
+            raise ApiError("No outstanding balance to pay for the selected days.", 400)
+
+        payment_method = (body.paymentMethod or "cash").strip().lower()
+        payment_ref = (body.paymentReference or "Offline / Cash Payment").strip()
+
+        # Allocate across daily fees
+        fee_alloc_res = allocate_manual_fee_payment(
+            db=db,
+            uid=driver_uid,
+            amount_inr=amount_inr,
+            selected_days=selected_days if selected_days else None,
+            driver_name=profile.get("name", "Driver"),
+            driver_phone=profile.get("phone", ""),
+            admin_user=admin_user,
+            payment_method=payment_method,
+            payment_reference=payment_ref,
         )
-        if selected_paise > 0:
-            amount_inr = selected_paise / 100.0
-    elif amount_inr is None or amount_inr <= 0:
-        amount_inr = fee_summary.get("payable_inr") or 0.0
+        amount_inr = float(fee_alloc_res.get("allocated_inr") or amount_inr)
 
-    if amount_inr is None or amount_inr <= 0:
-        raise ApiError("No outstanding balance to pay for the selected days.", 400)
+        # Auto-assign weekId from allocated items if not explicitly provided
+        alloc_items = fee_alloc_res.get("allocations") or []
+        auto_week_id = None
+        if alloc_items:
+            auto_week_id = alloc_items[-1].get("weekId")
+        week_info = get_payment_week_info()
+        target_week_id = (body.weekId or auto_week_id or week_info["weekId"]).strip()
+        doc_id = f"pymt_manual_{driver_uid}_{target_week_id}_{int(now.timestamp() * 1000)}"
+        doc_ref = db.collection("driverPayments").document(doc_id)
 
-    payment_method = (body.paymentMethod or "cash").strip().lower()
-    payment_ref = (body.paymentReference or "Offline / Cash Payment").strip()
-
-    # Allocate across daily fees
-    fee_alloc_res = allocate_manual_fee_payment(
-        db=db,
-        uid=driver_uid,
-        amount_inr=amount_inr,
-        selected_days=selected_days if selected_days else None,
-        driver_name=profile.get("name", "Driver"),
-        driver_phone=profile.get("phone", ""),
-        admin_user=admin_user,
-        payment_method=payment_method,
-        payment_reference=payment_ref,
-    )
-    amount_inr = float(fee_alloc_res.get("allocated_inr") or amount_inr)
-
-    # Auto-assign weekId from allocated items if not explicitly provided
-    alloc_items = fee_alloc_res.get("allocations") or []
-    auto_week_id = None
-    if alloc_items:
-        auto_week_id = alloc_items[-1].get("weekId")
-    week_info = get_payment_week_info()
-    target_week_id = (body.weekId or auto_week_id or week_info["weekId"]).strip()
-    doc_id = f"pymt_manual_{driver_uid}_{target_week_id}_{int(now.timestamp() * 1000)}"
-    doc_ref = db.collection("driverPayments").document(doc_id)
-
-    payload = {
-        "driverId": driver_uid,
-        "driverName": profile.get("name", "Driver"),
-        "driverPhone": profile.get("phone", ""),
-        "weekId": target_week_id,
-        "weekLabel": f"Week {target_week_id}",
-        "selectedDays": [a.get("serviceDate") for a in alloc_items if a.get("serviceDate")],
-        "dayIds": [a.get("dayId") or a.get("fee_id") for a in alloc_items if (a.get("dayId") or a.get("fee_id"))],
-        "amount": amount_inr,
-        "currency": "INR",
-        "submittedAt": now,
-        "status": "approved",
-        "paymentReference": payment_ref,
-        "paymentMethod": payment_method,
-        "isManualRecord": True,
-        "verifiedAt": now,
-        "verifiedByAdminUid": admin_user.get("uid"),
-        "verifiedByAdminEmail": admin_email,
-        "declineReason": None,
-        "batchId": fee_alloc_res.get("batchId"),
-    }
-    doc_ref.set(payload, merge=True)
-
-    write_audit_log(
-        admin_user=admin_user,
-        action="driver_payment_manual_recorded",
-        target_type="driverPayments",
-        target_id=doc_ref.id,
-        after={
+        payload = {
             "driverId": driver_uid,
+            "driverName": profile.get("name", "Driver"),
+            "driverPhone": profile.get("phone", ""),
+            "weekId": target_week_id,
+            "weekLabel": f"Week {target_week_id}",
+            "selectedDays": [a.get("serviceDate") for a in alloc_items if a.get("serviceDate")],
+            "dayIds": [a.get("dayId") or a.get("fee_id") for a in alloc_items if (a.get("dayId") or a.get("fee_id"))],
             "amount": amount_inr,
+            "currency": "INR",
+            "submittedAt": now,
+            "status": "approved",
+            "paymentReference": payment_ref,
             "paymentMethod": payment_method,
-            "allocated_inr": fee_alloc_res.get("allocated_inr"),
-            "allocations": fee_alloc_res.get("allocations"),
-        },
-    )
+            "isManualRecord": True,
+            "verifiedAt": now,
+            "verifiedByAdminUid": admin_user.get("uid"),
+            "verifiedByAdminEmail": admin_email,
+            "declineReason": None,
+            "batchId": fee_alloc_res.get("batchId"),
+        }
+        doc_ref.set(payload, merge=True)
 
-    return {
-        "ok": True,
-        "message": f"Manual offline payment of ₹{amount_inr:.2f} recorded and allocated successfully.",
-        "payment": _format_payment_doc(doc_ref.id, payload),
-        "feeAllocations": fee_alloc_res,
-    }
+        write_audit_log(
+            admin_user=admin_user,
+            action="driver_payment_manual_recorded",
+            target_type="driverPayments",
+            target_id=doc_ref.id,
+            after={
+                "driverId": driver_uid,
+                "amount": amount_inr,
+                "paymentMethod": payment_method,
+                "allocated_inr": fee_alloc_res.get("allocated_inr"),
+                "allocations": fee_alloc_res.get("allocations"),
+            },
+        )
+
+        response_payload = {
+            "ok": True,
+            "message": f"Manual offline payment of ₹{amount_inr:.2f} recorded and allocated successfully.",
+            "payment": _format_payment_doc(doc_ref.id, payload),
+            "feeAllocations": fee_alloc_res,
+        }
+        complete_idempotency_key(claim, response_payload)
+        return response_payload
+    except Exception:
+        release_idempotency_key(claim)
+        raise
 
 
 @admin_router.post("/{payment_id}/approve")

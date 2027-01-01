@@ -498,7 +498,7 @@ export function initGlobalNotices() {
                 // Fallback to active notice API
                 try {
                     const token = await user.getIdToken();
-                    const res = await fetch("/api/admin/notices/active", {
+                    const res = await fetch("/api/notices/active", {
                         headers: { "Authorization": `Bearer ${token}` }
                     });
                     if (res.ok) {

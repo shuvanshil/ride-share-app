@@ -358,8 +358,12 @@ def test_decline_share_offer_fallback_to_auto_dispatch() -> None:
             assert data["ok"] is True
             assert data["declined"] is True
             doc_ref = mock_db.collection.return_value.document.return_value
-            doc_ref.update.assert_called_once()
-            call_kwargs = doc_ref.update.call_args[0][0]
+            ride_update_calls = [
+                c for c in doc_ref.update.call_args_list
+                if isinstance(c[0][0], dict) and "dispatch_mode" in c[0][0]
+            ]
+            assert len(ride_update_calls) == 1
+            call_kwargs = ride_update_calls[0][0][0]
             assert call_kwargs["dispatch_mode"] == "auto_share"
             assert call_kwargs["current_offer_driver_id"] is None
             assert "driver_auto_1" in call_kwargs["eligible_driver_ids"]

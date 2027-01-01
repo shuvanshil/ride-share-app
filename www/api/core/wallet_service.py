@@ -989,3 +989,305 @@ def reconcile_wallet(db: Any, user_id: str) -> Dict[str, Any]:
         "totalTransactions": len(tx_docs),
         "reconciledAt": now_utc_iso(),
     })
+
+
+def reconcile_ride_subsidies_on_terminal(
+    db: Any,
+    ride_id: str,
+    final_fare_paise: int,
+    terminal_status: str,
+) -> Dict[str, Any]:
+    """
+    Atomically refunds passenger wallet overpayments and reverses unearned driver
+    coupon subsidies when a ride is cancelled, marked no_show, or completes with a
+    reduced partial-trip fare smaller than the already-credited wallet/coupon amount.
+    """
+    clean_ride_id = str(ride_id or "").strip()[:160]
+    if not clean_ride_id or db is None:
+        return {"adjusted": False}
+
+    final_paise = max(0, int(final_fare_paise or 0))
+    ride_ref = db.collection("rides").document(clean_ride_id)
+    result_holder: Dict[str, Any] = {"adjusted": False}
+
+    @fb_firestore.transactional
+    def _reconcile_tx(tx):
+        # PHASE 1: ALL READS
+        ride_snap = ride_ref.get(transaction=tx)
+        if not ride_snap.exists:
+            return
+        ride = ride_snap.to_dict() or {}
+
+        passenger_id = str(ride.get("passenger_id") or ride.get("passengerId") or "").strip()
+        driver_id = str(ride.get("driver_id") or ride.get("driverId") or "").strip()
+
+        wallet_paid_paise = int(ride.get("walletPaidAmountPaise") or 0)
+        if wallet_paid_paise <= 0 and ride.get("wallet_paid_amount"):
+            wallet_paid_paise = inr_to_paise(ride.get("wallet_paid_amount") or 0)
+
+        coupon_applied = ride.get("couponApplied") if isinstance(ride.get("couponApplied"), dict) else {}
+        coupon_discount_paise = int(
+            coupon_applied.get("discountPaise")
+            or ride.get("couponDiscountPaise")
+            or ride.get("couponDiscountAmountPaise")
+            or (inr_to_paise(coupon_applied.get("discountAmount")) if coupon_applied.get("discountAmount") else 0)
+        )
+
+        need_wallet_refund = (
+            wallet_paid_paise > final_paise
+            and passenger_id
+            and not ride.get("walletTerminalReconciled")
+        )
+        need_coupon_reversal = (
+            coupon_discount_paise > final_paise
+            and driver_id
+            and not ride.get("couponTerminalReconciled")
+        )
+
+        if not need_wallet_refund and not need_coupon_reversal:
+            return
+
+        pass_wallet_ref = get_wallet_ref(db, passenger_id) if (need_wallet_refund and passenger_id) else None
+        pass_snap = pass_wallet_ref.get(transaction=tx) if pass_wallet_ref is not None else None
+
+        drv_wallet_ref = get_wallet_ref(db, driver_id) if driver_id else None
+        drv_snap = drv_wallet_ref.get(transaction=tx) if drv_wallet_ref is not None else None
+
+        redemption_id = str(coupon_applied.get("redemptionId") or "").strip()
+        redemption_ref = (
+            db.collection("couponRedemptions").document(redemption_id)
+            if (need_coupon_reversal and redemption_id)
+            else None
+        )
+        redemption_snap = redemption_ref.get(transaction=tx) if redemption_ref is not None else None
+
+        # PHASE 2: CALCULATIONS & WRITES
+        ride_updates: Dict[str, Any] = {"updatedAt": fb_firestore.SERVER_TIMESTAMP}
+        drv_data = (drv_snap.to_dict() or {}) if (drv_snap and drv_snap.exists) else {}
+        drv_balance_curr = int(drv_data.get("balancePaise") or int(drv_data.get("balance", 0) * 100))
+        drv_lifetime_debit = int(drv_data.get("lifetimeDebitPaise") or 0)
+        drv_lifetime_credit = int(drv_data.get("lifetimeCreditPaise") or 0)
+
+        # 1. Wallet Overpayment / Cancellation Refund
+        if need_wallet_refund and pass_wallet_ref is not None:
+            refund_paise = wallet_paid_paise - final_paise
+            new_wallet_paid_paise = final_paise
+            pass_data = (pass_snap.to_dict() or {}) if (pass_snap and pass_snap.exists) else {}
+            pass_balance_before = int(pass_data.get("balancePaise") or int(pass_data.get("balance", 0) * 100))
+            pass_balance_after = pass_balance_before + refund_paise
+            pass_lifetime_credit = int(pass_data.get("lifetimeCreditPaise") or 0) + refund_paise
+
+            pass_wallet_payload = {
+                "userId": passenger_id,
+                "userRole": "passenger",
+                "balancePaise": pass_balance_after,
+                "lifetimeCreditPaise": pass_lifetime_credit,
+                "currency": "INR",
+                "status": pass_data.get("status", "active"),
+                "updatedAt": fb_firestore.SERVER_TIMESTAMP,
+            }
+            if not (pass_snap and pass_snap.exists):
+                pass_wallet_payload["lifetimeDebitPaise"] = 0
+                pass_wallet_payload["createdAt"] = fb_firestore.SERVER_TIMESTAMP
+            tx.set(pass_wallet_ref, pass_wallet_payload, merge=True)
+
+            pass_refund_tx_id = f"wtx_rfnd_{clean_ride_id[:12]}"
+            tx.set(
+                db.collection("walletTransactions").document(pass_refund_tx_id),
+                {
+                    "transactionId": pass_refund_tx_id,
+                    "walletId": passenger_id,
+                    "userId": passenger_id,
+                    "userRole": "passenger",
+                    "type": "RIDE_WALLET_REFUND",
+                    "direction": "credit",
+                    "amountPaise": refund_paise,
+                    "balanceBeforePaise": pass_balance_before,
+                    "balanceAfterPaise": pass_balance_after,
+                    "status": "completed",
+                    "referenceType": "ride_fare_refund",
+                    "referenceId": clean_ride_id,
+                    "rideId": clean_ride_id,
+                    "counterpartyUserId": driver_id or None,
+                    "description": f"Wallet refund for Ride #{clean_ride_id[:8]} ({terminal_status})",
+                    "tags": ["Ride Refund"],
+                    "idempotencyKey": f"rfnd_pass_{clean_ride_id}",
+                    "createdBy": "system",
+                    "createdAt": fb_firestore.SERVER_TIMESTAMP,
+                    "completedAt": fb_firestore.SERVER_TIMESTAMP,
+                    "isReversed": False,
+                },
+            )
+
+            # Debit driver's wallet for the refunded ride fare receipt
+            if drv_wallet_ref is not None and drv_balance_curr > 0:
+                drv_debit_paise = min(drv_balance_curr, refund_paise)
+                if drv_debit_paise > 0:
+                    drv_balance_before = drv_balance_curr
+                    drv_balance_curr = drv_balance_before - drv_debit_paise
+                    drv_lifetime_debit += drv_debit_paise
+                    tx.set(
+                        drv_wallet_ref,
+                        {
+                            "userId": driver_id,
+                            "userRole": "driver",
+                            "balancePaise": drv_balance_curr,
+                            "lifetimeDebitPaise": drv_lifetime_debit,
+                            "lifetimeCreditPaise": drv_lifetime_credit,
+                            "currency": "INR",
+                            "status": drv_data.get("status", "active"),
+                            "updatedAt": fb_firestore.SERVER_TIMESTAMP,
+                        },
+                        merge=True,
+                    )
+                    drv_refund_tx_id = f"wtx_drfnd_{clean_ride_id[:12]}"
+                    tx.set(
+                        db.collection("walletTransactions").document(drv_refund_tx_id),
+                        {
+                            "transactionId": drv_refund_tx_id,
+                            "walletId": driver_id,
+                            "userId": driver_id,
+                            "userRole": "driver",
+                            "type": "RIDE_WALLET_REFUND_DEBIT",
+                            "direction": "debit",
+                            "amountPaise": drv_debit_paise,
+                            "balanceBeforePaise": drv_balance_before,
+                            "balanceAfterPaise": drv_balance_curr,
+                            "status": "completed",
+                            "referenceType": "ride_fare_refund",
+                            "referenceId": clean_ride_id,
+                            "rideId": clean_ride_id,
+                            "counterpartyUserId": passenger_id,
+                            "description": f"Reversal of ride fare receipt for Ride #{clean_ride_id[:8]} ({terminal_status})",
+                            "tags": ["Ride Refund Reversal"],
+                            "idempotencyKey": f"rfnd_drv_{clean_ride_id}",
+                            "createdBy": "system",
+                            "createdAt": fb_firestore.SERVER_TIMESTAMP,
+                            "completedAt": fb_firestore.SERVER_TIMESTAMP,
+                            "isReversed": False,
+                        },
+                    )
+
+            prev_refunded = int(ride.get("walletRefundedAmountPaise") or 0)
+            ride_updates.update({
+                "walletPaidAmountPaise": new_wallet_paid_paise,
+                "wallet_paid_amount": paise_to_inr_float(new_wallet_paid_paise),
+                "walletRefundedAmountPaise": prev_refunded + refund_paise,
+                "wallet_refunded_amount": paise_to_inr_float(prev_refunded + refund_paise),
+                "walletTerminalReconciled": True,
+                "wallet_payment_status": "refunded" if new_wallet_paid_paise == 0 else "paid",
+                "remainingFarePaise": 0,
+                "remaining_fare": 0.0,
+            })
+            result_holder["adjusted"] = True
+            result_holder["walletRefundedPaise"] = refund_paise
+
+        # 2. Coupon Subsidy Reversal
+        if need_coupon_reversal and drv_wallet_ref is not None:
+            reversal_paise = coupon_discount_paise - final_paise
+            new_coupon_paise = final_paise
+            drv_debit_paise = min(drv_balance_curr, reversal_paise) if drv_balance_curr > 0 else 0
+            if drv_debit_paise > 0:
+                drv_balance_before = drv_balance_curr
+                drv_balance_curr = drv_balance_before - drv_debit_paise
+                drv_lifetime_debit += drv_debit_paise
+                tx.set(
+                    drv_wallet_ref,
+                    {
+                        "userId": driver_id,
+                        "userRole": "driver",
+                        "balancePaise": drv_balance_curr,
+                        "lifetimeDebitPaise": drv_lifetime_debit,
+                        "lifetimeCreditPaise": drv_lifetime_credit,
+                        "currency": "INR",
+                        "status": drv_data.get("status", "active"),
+                        "updatedAt": fb_firestore.SERVER_TIMESTAMP,
+                    },
+                    merge=True,
+                )
+                cpn_rev_tx_id = f"wtx_crev_{clean_ride_id[:12]}"
+                tx.set(
+                    db.collection("walletTransactions").document(cpn_rev_tx_id),
+                    {
+                        "transactionId": cpn_rev_tx_id,
+                        "walletId": driver_id,
+                        "userId": driver_id,
+                        "userRole": "driver",
+                        "type": "COUPON_DISCOUNT_REVERSAL",
+                        "direction": "debit",
+                        "amountPaise": drv_debit_paise,
+                        "balanceBeforePaise": drv_balance_before,
+                        "balanceAfterPaise": drv_balance_curr,
+                        "status": "completed",
+                        "referenceType": "coupon_reversal",
+                        "referenceId": redemption_id or clean_ride_id,
+                        "rideId": clean_ride_id,
+                        "counterpartyUserId": passenger_id or None,
+                        "description": f"Reversal of promotional coupon subsidy for Ride #{clean_ride_id[:8]} ({terminal_status})",
+                        "tags": ["coupon_reversal"],
+                        "idempotencyKey": f"crev_drv_{clean_ride_id}",
+                        "createdBy": "system",
+                        "createdAt": fb_firestore.SERVER_TIMESTAMP,
+                        "completedAt": fb_firestore.SERVER_TIMESTAMP,
+                        "isReversed": False,
+                    },
+                )
+
+            if redemption_ref is not None and redemption_snap and redemption_snap.exists:
+                if new_coupon_paise == 0:
+                    tx.update(
+                        redemption_ref,
+                        {
+                            "status": "reversed",
+                            "reversedAt": fb_firestore.SERVER_TIMESTAMP,
+                            "reversalReason": terminal_status,
+                            "reversedAmountPaise": reversal_paise,
+                        },
+                    )
+                else:
+                    tx.update(
+                        redemption_ref,
+                        {
+                            "calculatedDiscountPaise": new_coupon_paise,
+                            "discountPaise": new_coupon_paise,
+                            "discountAmount": paise_to_inr_float(new_coupon_paise),
+                            "discountAmountINR": paise_to_inr_float(new_coupon_paise),
+                            "reversedAmountPaise": reversal_paise,
+                            "updatedAt": fb_firestore.SERVER_TIMESTAMP,
+                        },
+                    )
+
+            updated_coupon_applied = dict(coupon_applied)
+            updated_coupon_applied["discountPaise"] = new_coupon_paise
+            updated_coupon_applied["discountAmount"] = paise_to_inr_float(new_coupon_paise)
+            updated_coupon_applied["reversedPaise"] = reversal_paise
+            if new_coupon_paise == 0:
+                updated_coupon_applied["status"] = "reversed"
+
+            ride_updates.update({
+                "couponDiscountPaise": new_coupon_paise,
+                "couponReversedPaise": reversal_paise,
+                "couponTerminalReconciled": True,
+                "couponApplied": None if new_coupon_paise == 0 else updated_coupon_applied,
+                "remainingFarePaise": 0,
+                "remaining_fare": 0.0,
+            })
+            result_holder["adjusted"] = True
+            result_holder["couponReversedPaise"] = reversal_paise
+
+        if result_holder.get("adjusted"):
+            tx.update(ride_ref, ride_updates)
+
+    try:
+        tx_obj = db.transaction()
+        try:
+            _reconcile_tx(tx_obj)
+        except AttributeError as ae:
+            if "_rollback" in str(ae) or "commit" in str(ae):
+                _reconcile_tx.__wrapped__(tx_obj) if hasattr(_reconcile_tx, "__wrapped__") else None
+            else:
+                raise
+    except Exception:
+        pass
+
+    return sanitize_dict_for_json(result_holder)

@@ -201,7 +201,15 @@ def _claim_assignment_atomic(
             return True, p_data
 
         if hasattr(db, "transaction"):
-            claimed, p_data = _apply_claim_tx(db.transaction())
+            tx_obj = db.transaction()
+            try:
+                from google.cloud import firestore as fb_firestore
+                if hasattr(fb_firestore, "transactional") and (hasattr(tx_obj, "_commit") or hasattr(tx_obj, "_begin")):
+                    claimed, p_data = fb_firestore.transactional(_apply_claim_tx)(tx_obj)
+                else:
+                    claimed, p_data = _apply_claim_tx(tx_obj)
+            except AttributeError:
+                claimed, p_data = _apply_claim_tx(tx_obj)
         else:
             claimed, p_data = _apply_claim_tx(None)
 
@@ -229,8 +237,8 @@ def _claim_assignment_atomic(
                 new_ride_data = {
                     "passenger_id": assignment.passenger_id,
                     "passengerId": assignment.passenger_id,
-                    "passenger_name": str(p_req_data.get("passengerName") or p_snap.to_dict().get("passenger_name") or "Passenger")[:80],
-                    "passenger_phone": str(p_req_data.get("passengerPhone") or p_snap.to_dict().get("passenger_phone") or "")[:40],
+                    "passenger_name": str(p_req_data.get("passengerName") or p_data.get("passenger_name") or "Passenger")[:80],
+                    "passenger_phone": str(p_req_data.get("passengerPhone") or p_data.get("passenger_phone") or "")[:40],
                     "pickup_name": str(p_pickup.get("name") or "Pickup location")[:120],
                     "drop_name": str(p_drop.get("name") or "Destination")[:120],
                     "drop_full_address": str(p_drop.get("address") or p_drop.get("fullAddress") or "")[:240],

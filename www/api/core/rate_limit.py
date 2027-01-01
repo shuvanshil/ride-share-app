@@ -17,10 +17,16 @@ RATE_LIMIT_COLLECTION = "rateLimits"
 
 
 def client_address(request: Request) -> str:
+    vercel_ip = (request.headers.get("x-vercel-forwarded-for") or "").strip()
+    if vercel_ip:
+        return vercel_ip.split(",")[0].strip() or "unknown"
+    real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if real_ip:
+        return real_ip
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
         return forwarded.split(",", 1)[0].strip() or "unknown"
-    return (request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")).strip()
+    return (request.client.host if request.client else "unknown").strip()
 
 
 def rate_limit_key(scope: str, address: str) -> str:
@@ -68,8 +74,11 @@ def enforce_rate_limit(
             }, merge=True)
 
         reserve(transaction)
-    except ApiError:
-        raise
+    except ApiError as ae:
+        if ae.status_code == 429:
+            raise
+        import logging
+        logging.getLogger("liphtup.ratelimit").warning("Rate limit store error (failing open): %s", ae)
     except Exception as exc:
         import logging
         logging.getLogger("liphtup.ratelimit").warning("Rate limit store transaction failed (failing open): %s", exc)

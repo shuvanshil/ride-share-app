@@ -201,6 +201,8 @@ def _run_tx(db: Any, func: Any, *args: Any, **kwargs: Any) -> Any:
             if hasattr(tx, "_commit") or hasattr(tx, "_begin"):
                 wrapped = fb_firestore.transactional(func)
                 return wrapped(tx, *args, **kwargs)
+    except ApiError:
+        raise
     except Exception as e:
         logger.warning("Firestore transactional wrapper unavailable, falling back: %s", e)
 
@@ -1147,8 +1149,8 @@ def allocate_manual_fee_payment(
             s.to_dict() or {}
             for s in db.collection(COLLECTION_DRIVER_FEES).where("uid", "==", uid).stream()
         ]
-        rest = evaluate_fee_restriction(all_fees_after, get_ist_now())
-        if not rest.get("restricted"):
+        is_restricted_after, _, _ = evaluate_fee_restriction(all_fees_after, get_ist_now())
+        if not is_restricted_after:
             db.collection("users").document(uid).set(
                 {"paymentRestricted": False, "feeOverdueRestricted": False},
                 merge=True,
@@ -1251,7 +1253,7 @@ def create_payment_batch(
                 raise ApiError(
                     f"Fee amount for {f_id} has changed (current remaining: ₹{paise_to_rupees_float(curr_rem):.2f}). Please refresh.",
                     409,
-                    details={"fee_id": f_id, "current_remaining_paise": curr_rem},
+                    extra={"fee_id": f_id, "current_remaining_paise": curr_rem},
                 )
 
             # Check that fee is not already under review
