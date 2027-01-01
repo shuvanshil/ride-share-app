@@ -3280,6 +3280,118 @@ select.gy-input:focus {
     background: #FFFFFF;
 }
 
+/* Driver Registration Confirmation & Progress Modal */
+.driver-reg-confirm-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2050;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(15, 23, 42, 0.56);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+}
+
+.driver-reg-confirm-card {
+    width: 100%;
+    max-width: 400px;
+    background: #FFFFFF;
+    border-radius: 22px;
+    padding: 24px 22px 20px;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+    text-align: center;
+    animation: driverConfirmPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes driverConfirmPopIn {
+    from { opacity: 0; transform: scale(0.95) translateY(8px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.driver-reg-confirm-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    margin: 0 auto 14px;
+    background: #E8F8EE;
+    color: #16A34A;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.driver-reg-confirm-title {
+    font-size: 1.18rem;
+    font-weight: 800;
+    color: #0F172A;
+    margin: 0 0 10px;
+    line-height: 1.3;
+}
+
+.driver-reg-confirm-body {
+    font-size: 0.92rem;
+    color: #475569;
+    line-height: 1.5;
+    margin: 0 0 18px;
+}
+
+.driver-reg-progress-wrap {
+    margin: 0 0 18px;
+    text-align: left;
+}
+
+.driver-reg-progress-track {
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    background: #E2E8F0;
+    overflow: hidden;
+    position: relative;
+}
+
+.driver-reg-progress-bar {
+    height: 100%;
+    width: 12%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #16A34A, #22C55E, #16A34A);
+    background-size: 200% 100%;
+    transition: width 320ms ease;
+    animation: driverProgressShimmer 1.4s linear infinite;
+}
+
+@keyframes driverProgressShimmer {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+}
+
+.driver-reg-progress-text {
+    margin: 8px 0 0;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #15803D;
+    text-align: center;
+}
+
+.driver-reg-confirm-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.driver-reg-confirm-btn {
+    width: 100%;
+    min-height: 48px;
+    padding: 0 18px !important;
+    font-size: 0.95rem;
+}
+
+.driver-reg-confirm-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 @media (max-width: 380px) {
     .wizard-vehicle-cards--v2 .wizard-vehicle-card {
         padding: 10px 28px 10px 8px;

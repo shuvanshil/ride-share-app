@@ -124,6 +124,23 @@ const driverUpiId = document.getElementById('driver-upi-id');
 const driverAgreement = document.getElementById('driver-agreement');
 const phase5SubmitBtn = document.getElementById('phase5-submit-btn');
 
+// Driver Confirmation & Progress Modal Elements
+const driverConfirmModal = document.getElementById('driver-confirm-create-modal');
+const driverConfirmGreetingText = document.getElementById('driver-confirm-greeting-text');
+const driverConfirmBodyText = document.getElementById('driver-confirm-body-text');
+const driverConfirmError = document.getElementById('driver-confirm-error');
+const driverConfirmErrorText = document.getElementById('driver-confirm-error-text');
+const driverConfirmProgressWrap = document.getElementById('driver-confirm-progress-wrap');
+const driverConfirmProgressBar = document.getElementById('driver-confirm-progress-bar');
+const driverConfirmStatusText = document.getElementById('driver-confirm-status-text');
+const driverConfirmContinueBtn = document.getElementById('driver-confirm-continue-btn');
+const driverConfirmContinueLabel = document.getElementById('driver-confirm-continue-label');
+const driverConfirmCloseBtn = document.getElementById('driver-confirm-close-btn');
+const driverConfirmCloseLabel = document.getElementById('driver-confirm-close-label');
+
+let driverAccountCreationInProgress = false;
+let driverProgressTimerId = null;
+
 // Phase Reset Elements
 const resetError = document.getElementById('reset-error');
 const resetErrorText = document.getElementById('reset-error-text');
@@ -1422,6 +1439,71 @@ function validatePhase5() {
     return true;
 }
 
+function stopDriverProgressAnimation() {
+    if (driverProgressTimerId !== null) {
+        clearInterval(driverProgressTimerId);
+        driverProgressTimerId = null;
+    }
+}
+
+function setDriverConfirmError(message = "") {
+    if (!driverConfirmError || !driverConfirmErrorText) return;
+    if (message) {
+        driverConfirmErrorText.textContent = message;
+        driverConfirmError.classList.add('is-visible');
+    } else {
+        driverConfirmErrorText.textContent = "";
+        driverConfirmError.classList.remove('is-visible');
+    }
+}
+
+function openDriverConfirmModal() {
+    if (!driverConfirmModal) {
+        // Fallback if modal element is unavailable
+        executeDriverAccountCreation();
+        return;
+    }
+    const rawName = (regNameInput?.value || "").trim();
+    const displayName = rawName || t('common.driver', "Driver");
+
+    if (driverConfirmGreetingText) {
+        driverConfirmGreetingText.textContent = t(
+            'auth.driver_confirm_greeting',
+            "Hello, {name}! You're almost done.",
+            { name: displayName }
+        );
+    }
+    if (driverConfirmBodyText) {
+        driverConfirmBodyText.textContent = t(
+            'auth.driver_confirm_body',
+            "Click the button below to create your driver account. This may take a few seconds. Please do not close this page or window until the process is complete."
+        );
+    }
+    if (driverConfirmContinueLabel) {
+        driverConfirmContinueLabel.textContent = t('auth.driver_confirm_continue', "I understood and continue");
+    }
+    if (driverConfirmCloseLabel) {
+        driverConfirmCloseLabel.textContent = t('auth.driver_confirm_close', "Close");
+    }
+
+    setDriverConfirmError("");
+    stopDriverProgressAnimation();
+    if (driverConfirmProgressWrap) driverConfirmProgressWrap.classList.add('d-none');
+    if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = '12%';
+    if (driverConfirmContinueBtn) driverConfirmContinueBtn.disabled = false;
+    if (driverConfirmCloseBtn) driverConfirmCloseBtn.disabled = false;
+    driverAccountCreationInProgress = false;
+
+    driverConfirmModal.classList.remove('d-none');
+}
+
+function closeDriverConfirmModal() {
+    // Strictly non-closable while account creation / redirect is in progress
+    if (driverAccountCreationInProgress) return;
+    stopDriverProgressAnimation();
+    if (driverConfirmModal) driverConfirmModal.classList.add('d-none');
+}
+
 async function handlePhase5Submit() {
     if (!validatePhase5()) return;
 
@@ -1431,8 +1513,35 @@ async function handlePhase5Submit() {
         return;
     }
 
-    phase5SubmitBtn.disabled = true;
-    phase5SubmitBtn.firstElementChild.textContent = t('auth.creating_account', "Creating Driver Account...");
+    openDriverConfirmModal();
+}
+
+async function executeDriverAccountCreation() {
+    if (driverAccountCreationInProgress) return;
+    driverAccountCreationInProgress = true;
+    setDriverConfirmError("");
+
+    // Lock modal controls & reveal animated progress bar
+    if (driverConfirmContinueBtn) driverConfirmContinueBtn.disabled = true;
+    if (driverConfirmCloseBtn) driverConfirmCloseBtn.disabled = true;
+    if (phase5SubmitBtn) {
+        phase5SubmitBtn.disabled = true;
+        if (phase5SubmitBtn.firstElementChild) {
+            phase5SubmitBtn.firstElementChild.textContent = t('auth.creating_account', "Creating account...");
+        }
+    }
+    if (driverConfirmProgressWrap) driverConfirmProgressWrap.classList.remove('d-none');
+    if (driverConfirmStatusText) {
+        driverConfirmStatusText.textContent = t('auth.driver_confirm_creating', "Creating your driver account... Please wait.");
+    }
+
+    let progress = 15;
+    if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = `${progress}%`;
+    stopDriverProgressAnimation();
+    driverProgressTimerId = setInterval(() => {
+        progress = Math.min(88, progress + (progress < 50 ? 12 : (progress < 75 ? 6 : 2)));
+        if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = `${progress}%`;
+    }, 350);
 
     const name = regNameInput.value.trim();
     const email = (regEmailInput.value || "").trim().toLowerCase();
@@ -1477,13 +1586,35 @@ async function handlePhase5Submit() {
             throw new Error(data.error || data.message || t('auth.registration_failed', "Could not create driver account."));
         }
 
+        if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = '94%';
         await signInWithCustomToken(auth, data.customToken);
-        routeToHome(data.profile);
+
+        stopDriverProgressAnimation();
+        if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = '100%';
+        if (driverConfirmStatusText) {
+            driverConfirmStatusText.textContent = t('auth.driver_confirm_redirecting', "Redirecting now, please wait...");
+        }
+
+        setTimeout(() => {
+            if (driverConfirmModal) driverConfirmModal.classList.add('d-none');
+            routeToHome(data.profile);
+        }, 450);
     } catch (error) {
         console.error("Driver registration failed:", error);
-        showInlineError(5, getAuthErrorMessage(error, t('auth.registration_failed', "Could not create driver account. Please try again.")));
-        phase5SubmitBtn.disabled = false;
-        phase5SubmitBtn.firstElementChild.textContent = t('auth.create_driver_account', "Create Account");
+        stopDriverProgressAnimation();
+        driverAccountCreationInProgress = false;
+        const errMsg = getAuthErrorMessage(error, t('auth.registration_failed', "Could not create driver account. Please try again."));
+        setDriverConfirmError(errMsg);
+        showInlineError(5, errMsg);
+        if (driverConfirmProgressWrap) driverConfirmProgressWrap.classList.add('d-none');
+        if (driverConfirmContinueBtn) driverConfirmContinueBtn.disabled = false;
+        if (driverConfirmCloseBtn) driverConfirmCloseBtn.disabled = false;
+        if (phase5SubmitBtn) {
+            phase5SubmitBtn.disabled = false;
+            if (phase5SubmitBtn.firstElementChild) {
+                phase5SubmitBtn.firstElementChild.textContent = t('auth.submit_for_verification', "Submit for Verification");
+            }
+        }
     }
 }
 
@@ -1819,6 +1950,30 @@ function initEventListeners() {
     if (phase5SubmitBtn) {
         phase5SubmitBtn.addEventListener('click', handlePhase5Submit);
     }
+
+    // Driver Confirmation Modal
+    if (driverConfirmContinueBtn) {
+        driverConfirmContinueBtn.addEventListener('click', executeDriverAccountCreation);
+    }
+    if (driverConfirmCloseBtn) {
+        driverConfirmCloseBtn.addEventListener('click', closeDriverConfirmModal);
+    }
+    if (driverConfirmModal) {
+        driverConfirmModal.addEventListener('click', (e) => {
+            if (e.target === driverConfirmModal && !driverAccountCreationInProgress) {
+                closeDriverConfirmModal();
+            }
+        });
+    }
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && driverConfirmModal && !driverConfirmModal.classList.contains('d-none')) {
+            if (!driverAccountCreationInProgress) {
+                closeDriverConfirmModal();
+            } else {
+                e.preventDefault();
+            }
+        }
+    });
 
     // Reset Phase
     if (resetSubmitBtn) {
