@@ -30,5 +30,6 @@ def test_google_provider_error_does_not_expose_response_payload(monkeypatch) -> 
         asyncio.run(google_client.fetch_json("https://provider.invalid"))
 
     assert caught.value.status_code == 502
-    assert caught.value.message == "Google provider request failed."
+    assert caught.value.message == "Google provider request failed (HTTP 403)."
+    assert "private Google diagnostic" not in caught.value.message
     assert caught.value.extra == {}

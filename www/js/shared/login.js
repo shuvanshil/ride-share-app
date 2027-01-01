@@ -1536,11 +1536,18 @@ async function executeDriverAccountCreation() {
     }
 
     let progress = 15;
-    if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = `${progress}%`;
+    if (driverConfirmProgressBar) {
+        driverConfirmProgressBar.style.width = `${progress}%`;
+        driverConfirmProgressBar.setAttribute('aria-valuenow', String(progress));
+    }
+    if (driverConfirmModal) driverConfirmModal.setAttribute('aria-busy', 'true');
     stopDriverProgressAnimation();
     driverProgressTimerId = setInterval(() => {
         progress = Math.min(88, progress + (progress < 50 ? 12 : (progress < 75 ? 6 : 2)));
-        if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = `${progress}%`;
+        if (driverConfirmProgressBar) {
+            driverConfirmProgressBar.style.width = `${progress}%`;
+            driverConfirmProgressBar.setAttribute('aria-valuenow', String(progress));
+        }
     }, 350);
 
     const name = regNameInput.value.trim();
@@ -1586,23 +1593,34 @@ async function executeDriverAccountCreation() {
             throw new Error(data.error || data.message || t('auth.registration_failed', "Could not create driver account."));
         }
 
-        if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = '94%';
+        if (driverConfirmProgressBar) {
+            driverConfirmProgressBar.style.width = '94%';
+            driverConfirmProgressBar.setAttribute('aria-valuenow', '94');
+        }
         await signInWithCustomToken(auth, data.customToken);
 
         stopDriverProgressAnimation();
-        if (driverConfirmProgressBar) driverConfirmProgressBar.style.width = '100%';
+        if (driverConfirmProgressBar) {
+            driverConfirmProgressBar.style.width = '100%';
+            driverConfirmProgressBar.setAttribute('aria-valuenow', '100');
+        }
         if (driverConfirmStatusText) {
             driverConfirmStatusText.textContent = t('auth.driver_confirm_redirecting', "Redirecting now, please wait...");
         }
 
+        driverAccountCreationInProgress = false;
         setTimeout(() => {
-            if (driverConfirmModal) driverConfirmModal.classList.add('d-none');
+            if (driverConfirmModal) {
+                driverConfirmModal.setAttribute('aria-busy', 'false');
+                driverConfirmModal.classList.add('d-none');
+            }
             routeToHome(data.profile);
         }, 450);
     } catch (error) {
         console.error("Driver registration failed:", error);
         stopDriverProgressAnimation();
         driverAccountCreationInProgress = false;
+        if (driverConfirmModal) driverConfirmModal.setAttribute('aria-busy', 'false');
         const errMsg = getAuthErrorMessage(error, t('auth.registration_failed', "Could not create driver account. Please try again."));
         setDriverConfirmError(errMsg);
         showInlineError(5, errMsg);
@@ -1972,6 +1990,13 @@ function initEventListeners() {
             } else {
                 e.preventDefault();
             }
+        }
+    });
+    // Warn before closing/reloading tab while driver account creation is running
+    window.addEventListener('beforeunload', (e) => {
+        if (driverAccountCreationInProgress) {
+            e.preventDefault();
+            e.returnValue = '';
         }
     });
 

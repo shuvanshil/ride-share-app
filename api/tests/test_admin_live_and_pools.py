@@ -291,11 +291,13 @@ def test_waiting_pools_endpoint(mock_db_fn) -> None:
     })
 
     # Add driver pool doc
+    import time as _time
     db.collection("dispatchDAP").document("drv_avail_1").set({
         "id": "drv_avail_1",
         "driver_id": "drv_avail_1",
         "state": "IDLE",
-        "idle_since": 1700000000.0,
+        "idle_since": _time.time(),
+        "updated_at": _time.time(),
         "loc": {"lat": 23.83, "lng": 91.28},
         "vehicleType": "auto",
     })
@@ -308,6 +310,7 @@ def test_waiting_pools_endpoint(mock_db_fn) -> None:
         "verificationStatus": "approved",
         "driverAvailability": "online",
         "locationName": "Ramakrishna palli, West Tripura",
+        "lastLocationAt": _time.time(),
     })
 
     admin_user = {"uid": "admin_1", "email": "admin@liphtup.in", "admin": True, "adminRole": "admin"}
@@ -535,6 +538,7 @@ def test_waiting_pool_manual_assign_remove_and_live_map(mock_db_fn, mock_audit) 
     mock_db_fn.return_value = db
 
     db.collection("users").document("pax_w1").set({"name": "Wait Pax", "phone": "9111111111", "role": "passenger"})
+    import time as _time
     db.collection("users").document("drv_w1").set({
         "name": "Avail Driver",
         "phone": "9222222222",
@@ -544,6 +548,7 @@ def test_waiting_pool_manual_assign_remove_and_live_map(mock_db_fn, mock_audit) 
         "vehicleType": "auto",
         "vehicleNumber": "TR01Z9999",
         "currentLocation": {"lat": 23.8315, "lng": 91.2868},
+        "lastLocationAt": _time.time(),
     })
     db.collection("rides").document("ride_w1").set({
         "id": "ride_w1",
@@ -563,6 +568,7 @@ def test_waiting_pool_manual_assign_remove_and_live_map(mock_db_fn, mock_audit) 
     db.collection("dispatchDAP").document("drv_w1").set({
         "driver_id": "drv_w1",
         "state": "IDLE",
+        "updated_at": _time.time(),
         "loc": {"lat": 23.8315, "lng": 91.2868},
     })
 

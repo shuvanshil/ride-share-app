@@ -588,7 +588,7 @@
 
             <div id="driver-confirm-progress-wrap" class="driver-reg-progress-wrap d-none" aria-live="polite">
                 <div class="driver-reg-progress-track">
-                    <div id="driver-confirm-progress-bar" class="driver-reg-progress-bar"></div>
+                    <div id="driver-confirm-progress-bar" class="driver-reg-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12"></div>
                 </div>
                 <p id="driver-confirm-status-text" class="driver-reg-progress-text">Creating your driver account... Please wait.</p>
             </div>
@@ -607,7 +607,7 @@
     <script src="js/bootstrap.bundle.min.js"></script>
     <script type="module" src="js/platform/firebase-init.js"></script>
     <script type="module" src="js/shared/loading.js"></script>
-    <script type="module" src="js/shared/login.js?v=20261230"></script>
+    <script type="module" src="js/shared/login.js?v=20270101"></script>
     <script type="module">
         import { renderLanguageSwitcher } from './js/shared/i18n.js';
         renderLanguageSwitcher(document.getElementById('auth-lang-switcher'), { forceLanguage: true });

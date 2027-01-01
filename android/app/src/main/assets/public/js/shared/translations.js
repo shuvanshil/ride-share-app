@@ -4,7 +4,7 @@
  * Complete parity for all keys in English and Bengali
  */
 
-export const TRANSLATIONS_VERSION = "20261103-v1";
+export const TRANSLATIONS_VERSION = "20270101-v1";
 
 export const TRANSLATIONS = {
     "en": {
