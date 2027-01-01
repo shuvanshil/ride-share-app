@@ -5745,6 +5745,33 @@ def activate_due_scheduled_requests(db) -> int:
         if not act_time:
             continue
 
+        # Send a one-time pre-activation reminder 15 minutes before the scheduled ride starts
+        seconds_until = (act_time - now).total_seconds()
+        if 0 < seconds_until <= 900 and not data.get("reminderSentAt"):
+            p_id = str(data.get("passengerId") or "").strip()
+            if p_id:
+                mins_left = max(1, int(round(seconds_until / 60.0)))
+                try:
+                    _send_passenger_push_and_inapp(
+                        db,
+                        p_id,
+                        "Scheduled Ride Starting Soon",
+                        f"Your scheduled ride will start searching for drivers in about {mins_left} min. Keep the app ready!",
+                        {
+                            "url": f"{APP_BASE_URL}/services",
+                            "type": "scheduled_ride_reminder",
+                            "requestId": doc.id,
+                            "tag": f"liphtup-sched-reminder-{doc.id}",
+                        },
+                    )
+                    doc.reference.set(
+                        {"reminderSentAt": fb_firestore.SERVER_TIMESTAMP},
+                        merge=True,
+                    )
+                except Exception:
+                    pass
+            continue
+
         if now >= act_time:
             evaluated_count += 1
             try:

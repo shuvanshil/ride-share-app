@@ -3546,6 +3546,40 @@ def assign_waiting_pool_passenger(
             {"driverId": driver_id, "rideId": ride_id, "status": "accepted"},
             body.notes or f"Manually assigned driver {d_name} ({driver_id}) to passenger {p_name} ({passenger_id})",
         )
+
+        # Notify both assigned driver and passenger immediately
+        try:
+            from ..core.notifications import CHANNEL_RIDE_REQUESTS
+            app_url = (get_env("PUBLIC_APP_URL") or get_env("APP_BASE_URL") or "https://liphtup.in").rstrip("/")
+            pickup_label = str(pickup.get("name") or pickup.get("address") or ride_before.get("pickup_name") or "Pickup")
+            send_user_notification(
+                db=db,
+                user_id=driver_id,
+                event_type="ride_request",
+                title="Ride Assigned to You",
+                body=f"Passenger {p_name} has been assigned to you. Pickup: {pickup_label}.",
+                url=f"{app_url}/driver-service?rideId={ride_id}&from=push",
+                channel_id=CHANNEL_RIDE_REQUESTS,
+                tag=f"liphtup-ride-{ride_id}",
+                extra_data={"type": "ride_request", "rideId": ride_id, "manualAssign": "true"},
+                fallback_inapp=True,
+                is_driver=True,
+            )
+            send_user_notification(
+                db=db,
+                user_id=passenger_id,
+                event_type="ride_accepted",
+                title="Driver Assigned!",
+                body=f"{d_name} has been assigned to your ride and is getting ready to head to {pickup_label}.",
+                url=f"{app_url}/services?rideId={ride_id}",
+                channel_id=CHANNEL_RIDE_REQUESTS,
+                tag=f"liphtup-ride-{ride_id}",
+                extra_data={"type": "ride_accepted", "rideId": ride_id, "manualAssign": "true"},
+                fallback_inapp=True,
+                is_driver=False,
+            )
+        except Exception as push_err:
+            logger.warning("Manual assign push notification failed for ride %s: %s", ride_id, push_err)
         response_payload = {
             "ok": True,
             "rideId": ride_id,
@@ -4553,6 +4587,35 @@ def update_sos_alert(
             )
 
     write_audit_log(admin_user, f"sos_alert.{body.action}", "sos_alert", alert_id, before, updates, body.notes)
+    if body.action == "resolve":
+        reporter_uid = str(
+            before.get("userId")
+            or before.get("user_id")
+            or before.get("passengerId")
+            or before.get("passenger_id")
+            or before.get("driverId")
+            or before.get("driver_id")
+            or ""
+        ).strip()
+        if reporter_uid:
+            try:
+                app_url = (get_env("PUBLIC_APP_URL") or get_env("APP_BASE_URL") or "https://liphtup.in").rstrip("/")
+                is_driver_reporter = str(before.get("role") or before.get("userRole") or "").strip().lower() == "driver"
+                send_user_notification(
+                    db=db,
+                    user_id=reporter_uid,
+                    event_type="sos_resolved",
+                    title="Safety Alert Resolved",
+                    body="Our safety team has reviewed and resolved your SOS alert. Please contact support if you still need assistance.",
+                    url=f"{app_url}/safety.html",
+                    channel_id=CHANNEL_DEFAULT,
+                    tag=f"sos-resolved-{alert_id}",
+                    extra_data={"type": "sos_resolved", "alertId": alert_id},
+                    fallback_inapp=True,
+                    is_driver=is_driver_reporter,
+                )
+            except Exception as push_err:
+                logger.warning("Failed to dispatch SOS resolved notification for %s: %s", alert_id, push_err)
     enriched = _enrich_safety_records(db, [_doc_dict(ref.get())], kind="sos")[0]
     return {"ok": True, "alert": enriched}
 
