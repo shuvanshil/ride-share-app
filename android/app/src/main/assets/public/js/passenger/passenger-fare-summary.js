@@ -10,6 +10,7 @@
  */
 
 import { t } from '../shared/i18n.js';
+import { computeRideFareBreakdown, escHtml, formatFareInr } from '../shared/fare-breakdown.js';
 
 let _activeRideId = null;
 let _activeRideData = null;
@@ -17,8 +18,7 @@ let _onCloseCallback = null;
 let _modalLayer = null;
 
 function formatInr(val) {
-    const num = Math.max(0, Number(val) || 0);
-    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return formatFareInr(val, { alwaysShowDecimals: true });
 }
 
 function getOrCreateModal() {
@@ -50,14 +50,17 @@ export function showFareSummaryModal(rideId, rideData, onCloseCallback) {
     _activeRideData = rideData || {};
     _onCloseCallback = onCloseCallback;
 
-    sessionStorage.setItem(shownKey, 'true');
-
     const modal = getOrCreateModal();
     renderFareSummary(modal, _activeRideData);
     modal.classList.remove('d-none');
 }
 
 export function closeFareSummaryModal() {
+    if (_activeRideId) {
+        try {
+            sessionStorage.setItem(`liphtup_fare_summary_shown_${_activeRideId}`, 'true');
+        } catch {}
+    }
     if (_modalLayer) {
         _modalLayer.classList.add('d-none');
     }
@@ -69,44 +72,13 @@ export function closeFareSummaryModal() {
 }
 
 function renderFareSummary(container, ride) {
-    // 1. Authoritative Total Trip Fare
-    let totalFare = 0;
-    if (ride.farePaise !== undefined && ride.farePaise !== null) {
-        totalFare = Number(ride.farePaise) / 100;
-    } else {
-        totalFare = Number(ride.fare || 0);
-    }
+    const breakdown = computeRideFareBreakdown(ride);
+    const totalFare = breakdown.totalFare;
+    const couponDiscount = breakdown.couponDiscountAmount;
+    const walletCredit = breakdown.walletPaidAmount;
+    const amountPayable = breakdown.remainingFare;
 
-    // 2. Coupon Discount
-    let couponDiscount = 0;
-    if (ride.couponApplied?.discountAmount !== undefined && ride.couponApplied?.discountAmount !== null) {
-        couponDiscount = Number(ride.couponApplied.discountAmount);
-    } else if (ride.couponApplied?.discountPaise !== undefined && ride.couponApplied?.discountPaise !== null) {
-        couponDiscount = Number(ride.couponApplied.discountPaise) / 100;
-    } else if (ride.couponDiscountAmountPaise !== undefined && ride.couponDiscountAmountPaise !== null) {
-        couponDiscount = Number(ride.couponDiscountAmountPaise) / 100;
-    }
-
-    // 3. Wallet Credit Applied
-    let walletCredit = 0;
-    if (ride.walletPaidAmountPaise !== undefined && ride.walletPaidAmountPaise !== null) {
-        walletCredit = Number(ride.walletPaidAmountPaise) / 100;
-    } else if (ride.wallet_paid_amount !== undefined && ride.wallet_paid_amount !== null) {
-        walletCredit = Number(ride.wallet_paid_amount);
-    }
-
-    // 4. Authoritative Amount Payable to Driver
-    let amountPayable = 0;
-    if (ride.remainingFarePaise !== undefined && ride.remainingFarePaise !== null) {
-        amountPayable = Number(ride.remainingFarePaise) / 100;
-    } else if (ride.remaining_fare !== undefined && ride.remaining_fare !== null) {
-        amountPayable = Number(ride.remaining_fare);
-    } else {
-        amountPayable = Math.max(0, totalFare - couponDiscount - walletCredit);
-    }
-    amountPayable = Math.max(0, amountPayable);
-
-    // 5. Optional adjustment notes
+    // Optional adjustment notes
     let adjustmentNote = "";
     if (ride.fare_adjustment?.note) {
         adjustmentNote = ride.fare_adjustment.note;
@@ -167,7 +139,7 @@ function renderFareSummary(container, ride) {
                     ` : ''}
                     ${adjustmentNote ? `
                         <div class="fs-adjustment-note">
-                            <small>${adjustmentNote}</small>
+                            <small>${escHtml(adjustmentNote)}</small>
                         </div>
                     ` : ''}
                 </div>
@@ -182,12 +154,12 @@ function renderFareSummary(container, ride) {
     container.querySelector('#fare-summary-header-close-btn')?.addEventListener('click', closeFareSummaryModal);
     container.querySelector('#fare-summary-action-btn')?.addEventListener('click', closeFareSummaryModal);
 
-    // Backdrop click
-    container.addEventListener('click', (e) => {
+    // Backdrop click (assign once to avoid stacking listeners on repeated rides)
+    container.onclick = (e) => {
         if (e.target === container) {
             closeFareSummaryModal();
         }
-    });
+    };
 }
 
 window.LiphtUpFareSummary = {

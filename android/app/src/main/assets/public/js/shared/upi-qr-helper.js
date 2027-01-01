@@ -5,6 +5,8 @@
  * and renders high-definition QR codes in milliseconds.
  */
 
+import { escHtml, formatFareInr } from './fare-breakdown.js';
+
 export function buildUpiUri({ upiId, name = 'Driver', amount = 0, note = 'LiphtUp Ride Fare' }) {
     if (!upiId || typeof upiId !== 'string') return '';
     const cleanUpi = upiId.trim();
@@ -73,10 +75,11 @@ export async function renderDriverFareQr({
     const existingMeta = qrBox.querySelector('.driver-qr-meta-wrap');
     if (existingMeta) existingMeta.remove();
 
-    const roundedFare = Math.round(remainingFare);
+    const cleanAmount = Math.max(0, Number(remainingFare) || 0);
+    const displayFare = formatFareInr(cleanAmount);
 
     // Scenario 1: Ride fully covered by wallet or platform promo
-    if (roundedFare <= 0 && (walletPaidAmount > 0 || couponDiscountAmount > 0)) {
+    if (cleanAmount <= 0.001 && (walletPaidAmount > 0 || couponDiscountAmount > 0)) {
         if (qrImg) {
             qrImg.src = '';
             qrImg.style.display = 'none';
@@ -93,7 +96,7 @@ export async function renderDriverFareQr({
     }
 
     // Scenario 2: Fare is 0 and no wallet/coupon
-    if (roundedFare <= 0) {
+    if (cleanAmount <= 0.001) {
         if (qrImg) {
             qrImg.src = '';
             qrImg.style.display = 'none';
@@ -122,7 +125,7 @@ export async function renderDriverFareQr({
                 <div style="margin-top:4px;">
                     <div style="display:inline-flex;align-items:center;gap:6px;background:#F1F5F9;padding:4px 10px;border-radius:20px;font-size:11.5px;color:#334155;font-weight:600;">
                         <span>UPI:</span>
-                        <span style="font-family:monospace;color:#0F172A;">${driverUpi}</span>
+                        <span style="font-family:monospace;color:#0F172A;">${escHtml(driverUpi)}</span>
                     </div>
                 </div>
                 <div style="font-size:11px;color:#64748B;margin-top:5px;font-weight:500;">
@@ -138,8 +141,9 @@ export async function renderDriverFareQr({
     qrBox.innerHTML = `
         <div class="driver-qr-meta-wrap text-center py-3" style="width:100%;">
             <div style="width:48px;height:48px;border-radius:50%;background:#FEF3C7;color:#D97706;display:grid;place-items:center;margin:0 auto 8px;font-size:22px;">💵</div>
-            <strong style="display:block;color:#92400E;font-size:13.5px;font-weight:700;">Collect ₹${roundedFare} in Cash</strong>
+            <strong style="display:block;color:#92400E;font-size:13.5px;font-weight:700;">Collect ₹${displayFare} in Cash</strong>
             <span style="display:block;color:#64748B;font-size:11.5px;margin-top:2px;">UPI ID not added in your profile. Collect cash for this trip.</span>
+            <a href="/profile.html" style="display:inline-block;margin-top:8px;font-size:12px;font-weight:600;color:#1A7A2E;text-decoration:underline;">Add UPI ID in Profile</a>
         </div>
     `;
 }

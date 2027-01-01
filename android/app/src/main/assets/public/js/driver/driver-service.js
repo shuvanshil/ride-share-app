@@ -24,6 +24,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { renderDriverFareQr } from '../shared/upi-qr-helper.js';
+import { computeRideFareBreakdown, formatFareInr } from '../shared/fare-breakdown.js';
 import { paymentReminderManager } from './driver-payment-reminder.js';
 
 const PROFILE_CACHE_KEY = "liphtup_user_profile";
@@ -1881,24 +1882,12 @@ function renderLifecycleState(status, rideData = currentRide) {
         </div>
     `;
 
-    const totalFarePaise = Number(currentRide.farePaise) || Math.round(parseFloat(currentRide.fare || 0) * 100);
-    const walletPaidPaise = Number(currentRide.walletPaidAmountPaise) || Math.round(parseFloat(currentRide.wallet_paid_amount || 0) * 100);
-    const cashPaidPaise = Number(currentRide.cashPaidAmountPaise || 0);
+    const breakdown = computeRideFareBreakdown(currentRide);
+    const totalFare = breakdown.totalFare;
+    const walletPaidAmount = breakdown.walletPaidAmount;
+    const couponDiscountAmount = breakdown.couponDiscountAmount;
+    const remainingFare = breakdown.remainingFare;
     const couponApplied = currentRide.couponApplied;
-    const couponDiscountPaise = Number(
-        (couponApplied && couponApplied.discountPaise)
-        || currentRide.couponDiscountAmountPaise
-        || (couponApplied ? Math.round(parseFloat(couponApplied.discountAmount || 0) * 100) : 0)
-    );
-
-    const remainingFarePaise = (currentRide.remainingFarePaise !== undefined && currentRide.remainingFarePaise !== null)
-        ? Number(currentRide.remainingFarePaise)
-        : Math.max(0, totalFarePaise - (walletPaidPaise + cashPaidPaise + couponDiscountPaise));
-
-    const totalFare = totalFarePaise / 100.0;
-    const walletPaidAmount = walletPaidPaise / 100.0;
-    const couponDiscountAmount = couponDiscountPaise / 100.0;
-    const remainingFare = Math.max(0, remainingFarePaise) / 100.0;
 
     let farePaymentCardHtml = "";
     if (couponDiscountAmount > 0 || walletPaidAmount > 0) {
@@ -1906,29 +1895,29 @@ function renderLifecycleState(status, rideData = currentRide) {
         if (couponDiscountAmount > 0) {
             discountRows.push(`
                 <div style="color: #0284c7; font-size: 14px; font-weight: 600; margin-bottom: 6px;">
-                    <i class="ti ti-ticket me-1"></i> ${t('wallet.coupon_subsidy_banner', { code: couponApplied?.code || 'Promo', amount: couponDiscountAmount.toLocaleString('en-IN') })}
+                    <i class="ti ti-ticket me-1"></i> ${t('wallet.coupon_subsidy_banner', { code: couponApplied?.code || 'Promo', amount: formatFareInr(couponDiscountAmount) })}
                 </div>
             `);
         }
         if (walletPaidAmount > 0) {
             discountRows.push(`
                 <div style="color: #475569; font-size: 14px; margin-bottom: 6px;">
-                    ${t('wallet.passenger_paid_wallet_credit', { amount: walletPaidAmount.toLocaleString('en-IN') })}
+                    ${t('wallet.passenger_paid_wallet_credit', { amount: formatFareInr(walletPaidAmount) })}
                 </div>
             `);
         }
-        const collectColor = remainingFare === 0 ? '#16a34a' : '#0f172a';
-        const collectLabel = remainingFare === 0
+        const collectColor = remainingFare <= 0.001 ? '#16a34a' : '#0f172a';
+        const collectLabel = remainingFare <= 0.001
             ? (couponDiscountAmount > 0 && walletPaidAmount === 0
                 ? t('wallet.new_fare_zero_platform', 'New fare to collect: ₹0 (Fully covered by platform)')
                 : t('wallet.new_fare_zero_platform', 'New fare to collect: ₹0 (Fully paid)'))
-            : t('wallet.new_fare_to_collect', { amount: remainingFare.toLocaleString('en-IN') });
+            : t('wallet.new_fare_to_collect', { amount: formatFareInr(remainingFare) });
 
         farePaymentCardHtml = `
             <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                     <span style="color: #475569; font-size: 13px; font-weight: 600;">${t('services.original_fare', 'Original Trip Fare')}:</span>
-                    <span style="text-decoration: line-through; color: #94a3b8; font-size: 14px;">₹${totalFare.toLocaleString('en-IN')}</span>
+                    <span style="text-decoration: line-through; color: #94a3b8; font-size: 14px;">₹${formatFareInr(totalFare)}</span>
                 </div>
                 ${discountRows.join('')}
                 <div style="font-size: 16px; font-weight: 700; color: ${collectColor}; padding-top: 6px; border-top: 1px dashed #e2e8f0;">
@@ -1940,7 +1929,7 @@ function renderLifecycleState(status, rideData = currentRide) {
         farePaymentCardHtml = `
             <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0; display: flex; justify-content: space-between; align-items: center;">
                 <span style="color: #475569; font-weight: 600; font-size: 14px;">Total Trip Fare:</span>
-                <strong style="font-size: 18px; color: #0f172a;">₹${totalFare.toLocaleString('en-IN')}</strong>
+                <strong style="font-size: 18px; color: #0f172a;">₹${formatFareInr(totalFare)}</strong>
             </div>
         `;
     }
@@ -4458,11 +4447,17 @@ function checkAndRecoverLocationInconsistencyInBackground(ride, driverPos) {
 
 async function transitionRideThroughBackend(rideId, action, pin = "") {
     window.LiphtUpLoading?.showPageLoader?.(t('driver.updating_trip_status', "Updating trip status..."));
+    const idempotencyKey = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+        ? `drv_${action}_${crypto.randomUUID()}`
+        : `drv_${action}_${rideId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     try {
         const response = await authFetch(`/api/rides/${encodeURIComponent(rideId)}/transition`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action, pin })
+            headers: {
+                "Content-Type": "application/json",
+                "X-Idempotency-Key": idempotencyKey,
+            },
+            body: JSON.stringify({ action, pin, idempotencyKey })
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.ok) {
@@ -4490,43 +4485,30 @@ async function completeRideJob(targetRideId) {
     try {
         const result = await transitionRideThroughBackend(completedRideId, "complete");
         const rideData = result.ride || shareChildRides.get(completedRideId) || currentRide || {};
-        const totalFarePaise = Number(rideData.farePaise) || Math.round(parseFloat(rideData.fare || 0) * 100);
-        const walletPaidPaise = Number(rideData.walletPaidAmountPaise) || Math.round(parseFloat(rideData.wallet_paid_amount || 0) * 100);
-        const cashPaidPaise = Number(rideData.cashPaidAmountPaise || 0);
-        const couponApplied = rideData.couponApplied;
-        const couponDiscountPaise = Number(
-            (couponApplied && couponApplied.discountPaise)
-            || rideData.couponDiscountAmountPaise
-            || (couponApplied ? Math.round(parseFloat(couponApplied.discountAmount || 0) * 100) : 0)
-        );
-        const couponDiscountAmount = couponDiscountPaise / 100.0;
-
-        const remainingFarePaise = (rideData.remainingFarePaise !== undefined && rideData.remainingFarePaise !== null)
-            ? Number(rideData.remainingFarePaise)
-            : Math.max(0, totalFarePaise - (walletPaidPaise + cashPaidPaise + couponDiscountPaise));
-
-        const totalFare = totalFarePaise / 100.0;
-        const walletPaidAmount = walletPaidPaise / 100.0;
-        const subsidyPaidAmount = (walletPaidPaise + couponDiscountPaise) / 100.0;
-        const remainingFare = Math.max(0, remainingFarePaise) / 100.0;
+        const breakdown = computeRideFareBreakdown(rideData);
+        const totalFare = breakdown.totalFare;
+        const walletPaidAmount = breakdown.walletPaidAmount;
+        const couponDiscountAmount = breakdown.couponDiscountAmount;
+        const subsidyPaidAmount = breakdown.subsidyPaidAmount;
+        const remainingFare = breakdown.remainingFare;
 
         const summaryTotalEl = document.getElementById('driver-service-summary-total');
         const summaryPaidEl = document.getElementById('driver-service-summary-paid');
         const summaryCollectEl = document.getElementById('driver-service-summary-collect');
         const paymentTitle = document.getElementById('driver-service-payment-title');
         const paymentSubtitle = document.getElementById('driver-service-payment-subtitle');
-        if (finalFareEl) finalFareEl.innerText = `₹${Math.round(remainingFare)}`;
-        if (summaryTotalEl) summaryTotalEl.innerText = `₹${Math.round(totalFare)}`;
-        if (summaryPaidEl) summaryPaidEl.innerText = `₹${Math.round(subsidyPaidAmount)}`;
-        if (summaryCollectEl) summaryCollectEl.innerText = `₹${Math.round(remainingFare)}`;
+        if (finalFareEl) finalFareEl.innerText = `₹${formatFareInr(remainingFare)}`;
+        if (summaryTotalEl) summaryTotalEl.innerText = `₹${formatFareInr(totalFare)}`;
+        if (summaryPaidEl) summaryPaidEl.innerText = `₹${formatFareInr(subsidyPaidAmount)}`;
+        if (summaryCollectEl) summaryCollectEl.innerText = `₹${formatFareInr(remainingFare)}`;
         if (paymentTitle) {
-            paymentTitle.innerText = (remainingFare === 0 && (walletPaidAmount > 0 || couponDiscountAmount > 0))
+            paymentTitle.innerText = (remainingFare <= 0.001 && (walletPaidAmount > 0 || couponDiscountAmount > 0))
                 ? t('wallet.payment_success', 'Ride Fully Covered')
                 : t('driver.collect_fare_title', 'Collect Your Fare');
         }
         if (paymentSubtitle) {
-            paymentSubtitle.innerText = (remainingFare === 0 && (walletPaidAmount > 0 || couponDiscountAmount > 0))
-                ? (couponDiscountAmount > 0 ? `Fare of ₹${Math.round(totalFare)} covered by platform promotion.` : t('wallet.paid_via_wallet_no_cash', { amount: Math.round(walletPaidAmount) }))
+            paymentSubtitle.innerText = (remainingFare <= 0.001 && (walletPaidAmount > 0 || couponDiscountAmount > 0))
+                ? (couponDiscountAmount > 0 ? `Fare of ₹${formatFareInr(totalFare)} covered by platform promotion.` : t('wallet.paid_via_wallet_no_cash', { amount: formatFareInr(walletPaidAmount) }))
                 : t('driver.upi_qr_notice', 'Show this screen to the passenger to collect the fare easily.');
         }
 

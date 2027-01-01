@@ -2213,7 +2213,9 @@ def transition_driver_ride(
                     or ride.get("couponDiscountAmountPaise")
                     or int(round(float(coupon_applied.get("discountAmount") or 0) * 100))
                 )
-                rem_fare_paise = max(0, final_fare_paise - (wallet_paid_paise + cash_paid_paise + coupon_discount_paise))
+                total_settled_paise = wallet_paid_paise + cash_paid_paise + coupon_discount_paise
+                rem_fare_paise = max(0, final_fare_paise - total_settled_paise)
+                overpaid_paise = max(0, total_settled_paise - final_fare_paise)
                 is_fully_paid = rem_fare_paise == 0
 
                 complete_updates = {
@@ -2227,6 +2229,29 @@ def transition_driver_ride(
                     "fare_adjustment": fare_adjustment,
                     "fareFinalizedAt": fb_firestore.SERVER_TIMESTAMP,
                 }
+                if overpaid_paise > 0:
+                    complete_updates["overpaidAmountPaise"] = overpaid_paise
+                    complete_updates["overpaymentFlag"] = True
+                    try:
+                        report_backend_failure(
+                            service="rides",
+                            operation="complete_ride_overpayment_detected",
+                            error_message=f"Prepaid/coupon total ({total_settled_paise}p) exceeded adjusted final fare ({final_fare_paise}p) by {overpaid_paise}p.",
+                            severity="MEDIUM",
+                            actor_type="driver",
+                            actor_id=uid,
+                            resource_id=clean_ride_id,
+                            context={
+                                "finalFarePaise": final_fare_paise,
+                                "walletPaidPaise": wallet_paid_paise,
+                                "couponDiscountPaise": coupon_discount_paise,
+                                "cashPaidPaise": cash_paid_paise,
+                                "overpaidAmountPaise": overpaid_paise,
+                            },
+                            recommended_action="Review ride fare adjustment and refund excess wallet credit to passenger if applicable.",
+                        )
+                    except Exception:
+                        pass
                 if is_fully_paid:
                     complete_updates["payment_status"] = "paid"
                     complete_updates["paymentConfirmedAt"] = fb_firestore.SERVER_TIMESTAMP
