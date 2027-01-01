@@ -3913,8 +3913,114 @@ async function openPassengerDrawer(uid) {
 let ridesDailyChart = null;
 let analyticsCancelChart = null;
 let analyticsVehicleChart = null;
+let analyticsPaxGenderChart = null;
+let analyticsDrvGenderChart = null;
+let analyticsDiscountWalletChart = null;
 let currentAnalyticsDays = 14;
 let analyticsEventsInitialized = false;
+
+const CANCEL_REASON_LABELS = {
+    switched_to_pending_request: "Switched to Pending Request",
+    driver_cancelled: "Cancelled by Driver",
+    cancelled_by_driver: "Cancelled by Driver",
+    passenger_cancelled: "Cancelled by Passenger",
+    cancelled_by_passenger: "Cancelled by Passenger",
+    cancelled_by_admin: "Cancelled by Admin",
+    no_driver_available: "No Driver Available",
+    no_drivers_found: "No Drivers Found",
+    driver_unreachable: "Driver Unreachable",
+    passenger_no_show: "Passenger No Show",
+    changed_mind: "Changed Mind",
+    driver_too_far: "Driver Too Far Away",
+    driver_took_too_long: "Driver Took Too Long",
+    auto_expired: "Request Timed Out",
+    timeout: "Request Timed Out",
+    expired: "Request Expired",
+};
+
+function formatCancelReasonLabel(raw) {
+    const cleaned = String(raw || "").trim();
+    if (!cleaned) return "Unspecified Reason";
+    const lower = cleaned.toLowerCase();
+    if (CANCEL_REASON_LABELS[lower]) return CANCEL_REASON_LABELS[lower];
+    if (cleaned.includes("_") || cleaned.includes("-")) {
+        return cleaned
+            .replace(/[_-]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function formatInr(value) {
+    const num = Number(value || 0);
+    if (!Number.isFinite(num)) return "₹0";
+    return `₹${num.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+}
+
+function renderGenderBreakdown(canvasId, summaryId, totalBadgeId, stats, existingChartRef) {
+    const male = Number(stats.male || 0);
+    const female = Number(stats.female || 0);
+    const others = Number(stats.others || 0);
+    const total = Number(stats.total ?? (male + female + others));
+
+    const totalEl = $(totalBadgeId);
+    if (totalEl) totalEl.textContent = `${total} Total`;
+
+    const pct = (v) => (total > 0 ? Math.round((v / total) * 100) : 0);
+
+    const summaryEl = $(summaryId);
+    if (summaryEl) {
+        const rows = [
+            { label: "Male", count: male, p: pct(male), color: "bg-blue", badge: "bg-blue-lt text-blue", icon: "ti-gender-male" },
+            { label: "Female", count: female, p: pct(female), color: "bg-pink", badge: "bg-pink-lt text-pink", icon: "ti-gender-female" },
+            { label: "Others", count: others, p: pct(others), color: "bg-purple", badge: "bg-purple-lt text-purple", icon: "ti-gender-transgender" },
+        ];
+        summaryEl.innerHTML = rows
+            .map(
+                (r) => `
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="d-flex align-items-center gap-1 fw-medium text-dark">
+                            <i class="ti ${r.icon} text-secondary"></i>${r.label}
+                        </span>
+                        <span class="d-flex align-items-center gap-2">
+                            <span class="fw-bold">${r.count}</span>
+                            <span class="badge ${r.badge}">${r.p}%</span>
+                        </span>
+                    </div>
+                    <div class="progress progress-sm">
+                        <div class="progress-bar ${r.color}" style="width: ${r.p}%" role="progressbar"></div>
+                    </div>
+                </div>`
+            )
+            .join("");
+    }
+
+    const ctx = document.getElementById(canvasId);
+    if (!ctx || !window.Chart) return existingChartRef;
+    if (existingChartRef) existingChartRef.destroy();
+    return new window.Chart(ctx, {
+        type: "doughnut",
+        data: {
+            labels: ["Male", "Female", "Others"],
+            datasets: [
+                {
+                    data: total > 0 ? [male, female, others] : [0, 0, 0],
+                    backgroundColor: ["#206bc4", "#d6336c", "#7950f2"],
+                    borderWidth: 0,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: "65%",
+            plugins: { legend: { position: "bottom" } },
+        },
+    });
+}
 
 function initAnalyticsEvents() {
     if (analyticsEventsInitialized) return;
@@ -3937,23 +4043,52 @@ async function loadAnalytics(days = currentAnalyticsDays) {
     try {
         const data = await adminGet("/analytics/rides-daily", { days }, { cacheable: true });
         const summary = data.summary || {};
+        const paymentsSummary = data.paymentsSummary || {};
         const cancelBd = data.cancellationBreakdown || {};
         const vehicleSplit = data.vehicleSplit || {};
+        const genderAnalytics = data.genderAnalytics || {};
+        const discounts = data.discountsAndWallet || {};
 
         // 1. KPI Summary Cards
+        const compRate = Number(summary.completionRate ?? 0);
+        const cancelRate = Number(summary.cancellationRate ?? 0);
+        const periodCollected = Number(paymentsSummary.periodCollected ?? summary.paymentsCollected ?? 0);
+        const periodManual = Number(paymentsSummary.periodManualCollected ?? summary.manualPaymentsCollected ?? 0);
+        const periodSubmission = Number(paymentsSummary.periodSubmissionCollected ?? summary.submissionPaymentsCollected ?? 0);
+        const periodAcceptedCount = Number(paymentsSummary.periodAcceptedCount ?? summary.acceptedPaymentsCount ?? 0);
+        const allTimeCollected = Number(paymentsSummary.allTimeCollected ?? periodCollected);
+
         if ($("analytics-kpi-total-rides")) $("analytics-kpi-total-rides").textContent = summary.totalRides ?? 0;
         if ($("analytics-kpi-distance")) $("analytics-kpi-distance").textContent = `${summary.totalDistanceKm ?? 0} km total distance`;
-        if ($("analytics-kpi-completion-rate")) $("analytics-kpi-completion-rate").textContent = `${summary.completionRate ?? 0}%`;
+        if ($("analytics-kpi-completion-rate")) $("analytics-kpi-completion-rate").textContent = `${compRate}%`;
         if ($("analytics-kpi-completed-count")) $("analytics-kpi-completed-count").textContent = `${summary.completedRides ?? 0} completed`;
-        if ($("analytics-kpi-cancel-rate")) $("analytics-kpi-cancel-rate").textContent = `${summary.cancellationRate ?? 0}%`;
+        if ($("analytics-kpi-completion-bar")) $("analytics-kpi-completion-bar").style.width = `${Math.min(100, Math.max(0, compRate))}%`;
+        if ($("analytics-kpi-cancel-rate")) $("analytics-kpi-cancel-rate").textContent = `${cancelRate}%`;
         if ($("analytics-kpi-cancelled-count")) $("analytics-kpi-cancelled-count").textContent = `${summary.cancelledRides ?? 0} cancelled`;
-        if ($("analytics-kpi-revenue")) $("analytics-kpi-revenue").textContent = `₹${summary.totalFare ?? 0}`;
-        if ($("analytics-kpi-avg-fare")) $("analytics-kpi-avg-fare").textContent = `₹${summary.avgFarePerCompletedRide ?? 0} avg / ride`;
+        if ($("analytics-kpi-cancel-bar")) $("analytics-kpi-cancel-bar").style.width = `${Math.min(100, Math.max(0, cancelRate))}%`;
+        if ($("analytics-kpi-payments-collected")) $("analytics-kpi-payments-collected").textContent = formatInr(periodCollected);
+        if ($("analytics-kpi-payments-meta")) $("analytics-kpi-payments-meta").textContent = `${periodAcceptedCount} accepted payment${periodAcceptedCount === 1 ? "" : "s"}`;
+        if ($("analytics-kpi-alltime-collected")) $("analytics-kpi-alltime-collected").textContent = formatInr(allTimeCollected);
+        if ($("analytics-badge-submission-total")) {
+            $("analytics-badge-submission-total").innerHTML = `<i class="ti ti-shield-check me-1"></i>Submissions: ${formatInr(periodSubmission)}`;
+        }
+        if ($("analytics-badge-manual-total")) {
+            $("analytics-badge-manual-total").innerHTML = `<i class="ti ti-receipt me-1"></i>Manual: ${formatInr(periodManual)}`;
+        }
+        if ($("analytics-kpi-revenue")) {
+            $("analytics-kpi-revenue").innerHTML = `<i class="ti ti-coin-rupee me-1"></i>Gross Fare: ${formatInr(summary.totalFare ?? 0)}`;
+        }
+        if ($("analytics-kpi-avg-fare")) $("analytics-kpi-avg-fare").textContent = `Avg ${formatInr(summary.avgFarePerCompletedRide ?? 0)} / completed ride`;
 
-        // 2. Daily Rides & Fare Chart
-        const labels = (data.days || []).map((d) => d.date.slice(5));
-        const rides = (data.days || []).map((d) => d.rides);
-        const fare = (data.days || []).map((d) => d.fare);
+        // 2. Main Chart: Rides & Payments collection (green line rendered IN FRONT of blue bars)
+        const titleEl = $("analytics-daily-chart-title");
+        if (titleEl) {
+            titleEl.innerHTML = `<i class="ti ti-chart-bar me-2 text-primary"></i>Rides &amp; Payments collection`;
+        }
+        const dayRows = data.days || [];
+        const labels = dayRows.map((d) => d.date.slice(5));
+        const rides = dayRows.map((d) => d.rides);
+        const paymentsCollected = dayRows.map((d) => Number(d.paymentsCollected ?? 0));
         const ctx = document.getElementById("rides-daily-chart");
         if (ctx && window.Chart) {
             if (ridesDailyChart) ridesDailyChart.destroy();
@@ -3962,22 +4097,57 @@ async function loadAnalytics(days = currentAnalyticsDays) {
                 data: {
                     labels,
                     datasets: [
-                        { label: "Total Rides", data: rides, backgroundColor: "#206bc4", yAxisID: "y" },
-                        { label: "Fare collected (₹)", data: fare, type: "line", borderColor: "#2fb344", yAxisID: "y1" },
+                        {
+                            label: "Payments Collected (₹)",
+                            data: paymentsCollected,
+                            type: "line",
+                            borderColor: "#2fb344",
+                            backgroundColor: "rgba(47, 179, 68, 0.12)",
+                            borderWidth: 3,
+                            pointRadius: 4,
+                            pointHoverRadius: 6,
+                            pointBackgroundColor: "#2fb344",
+                            pointBorderColor: "#ffffff",
+                            pointBorderWidth: 2,
+                            tension: 0.3,
+                            fill: false,
+                            yAxisID: "y1",
+                            order: 1,
+                        },
+                        {
+                            label: "Total Rides",
+                            data: rides,
+                            backgroundColor: "rgba(32, 107, 196, 0.85)",
+                            borderRadius: 4,
+                            yAxisID: "y",
+                            order: 2,
+                        },
                     ],
                 },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    interaction: { mode: "index", intersect: false },
                     scales: {
-                        y: { position: "left", beginAtZero: true },
-                        y1: { position: "right", beginAtZero: true, grid: { drawOnChartArea: false } },
+                        y: {
+                            position: "left",
+                            beginAtZero: true,
+                            ticks: { precision: 0 },
+                            title: { display: true, text: "Rides" },
+                        },
+                        y1: {
+                            position: "right",
+                            beginAtZero: true,
+                            grid: { drawOnChartArea: false },
+                            ticks: { callback: (val) => `₹${val}` },
+                            title: { display: true, text: "Payments Collected (₹)" },
+                        },
                     },
                 },
             });
         }
 
-        // 3. Cancellation Breakdown Chart & Reasons
+        // 3. Cancellation Breakdown Chart & Human-Readable Reasons
         const cancelCtx = document.getElementById("analytics-cancellation-chart");
         if (cancelCtx && window.Chart) {
             if (analyticsCancelChart) analyticsCancelChart.destroy();
@@ -4009,31 +4179,48 @@ async function loadAnalytics(days = currentAnalyticsDays) {
         const reasonsEl = $("analytics-cancel-reasons-list");
         if (reasonsEl) {
             const topReasons = Array.isArray(cancelBd.topReasons) ? cancelBd.topReasons : [];
+            const totalCancelled = Number(cancelBd.totalCancelled || 0) || topReasons.reduce((acc, r) => acc + Number(r.count || 0), 0);
             reasonsEl.innerHTML = topReasons.length
-                ? `<div class="fw-semibold text-dark mb-1">Top Cancellation Reasons:</div>` +
-                  topReasons
-                      .map(
-                          (r) =>
-                              `<div class="d-flex justify-content-between"><span>${escapeHtml(r.reason)}</span><span class="fw-bold">${r.count}</span></div>`
-                      )
+                ? topReasons
+                      .map((r) => {
+                          const count = Number(r.count || 0);
+                          const pct = totalCancelled > 0 ? Math.round((count / totalCancelled) * 100) : 0;
+                          const label = formatCancelReasonLabel(r.reason);
+                          return `
+                              <div>
+                                  <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
+                                      <span class="text-dark fw-medium text-truncate" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+                                      <span class="d-flex align-items-center gap-1 flex-shrink-0">
+                                          <span class="badge bg-danger-lt text-danger fw-bold">${count}</span>
+                                          <span class="text-secondary" style="min-width: 2.2rem; text-align: right;">${pct}%</span>
+                                      </span>
+                                  </div>
+                                  <div class="progress progress-sm">
+                                      <div class="progress-bar bg-danger" style="width: ${pct}%" role="progressbar"></div>
+                                  </div>
+                              </div>`;
+                      })
                       .join("")
                 : `<div class="text-secondary">No cancellation reasons recorded in this window.</div>`;
         }
 
-        // 4. Vehicle & Ride Type Split Chart
+        // 4. Vehicle & Ride-Type Split Chart (Only Auto & Bike / Scooty)
         const vehicleCtx = document.getElementById("analytics-vehicle-split-chart");
         const byVeh = vehicleSplit.byVehicle || {};
         const byType = vehicleSplit.byRideType || {};
+        const autoCount = Number(byVeh.auto || 0);
+        const bikeCount = Number(byVeh.bike || 0);
+        const totalVeh = autoCount + bikeCount;
         if (vehicleCtx && window.Chart) {
             if (analyticsVehicleChart) analyticsVehicleChart.destroy();
             analyticsVehicleChart = new window.Chart(vehicleCtx, {
                 type: "doughnut",
                 data: {
-                    labels: ["Auto", "Bike", "Car"],
+                    labels: ["Auto", "Bike / Scooty"],
                     datasets: [
                         {
-                            data: [byVeh.auto || 0, byVeh.bike || 0, byVeh.car || 0],
-                            backgroundColor: ["#2fb344", "#0054a6", "#7950f2"],
+                            data: [autoCount, bikeCount],
+                            backgroundColor: ["#2fb344", "#206bc4"],
                             borderWidth: 0,
                         },
                     ],
@@ -4049,20 +4236,119 @@ async function loadAnalytics(days = currentAnalyticsDays) {
 
         const splitSummaryEl = $("analytics-vehicle-split-summary");
         if (splitSummaryEl) {
-            const singleCount = byType.single || 0;
-            const shareCount = byType.share || 0;
+            const autoPct = totalVeh ? Math.round((autoCount / totalVeh) * 100) : 0;
+            const bikePct = totalVeh ? 100 - autoPct : 0;
+            const singleCount = Number(byType.single || 0);
+            const shareCount = Number(byType.share || 0);
             const totalTyped = singleCount + shareCount;
             const sharePct = totalTyped ? Math.round((shareCount / totalTyped) * 100) : 0;
+            const singlePct = totalTyped ? 100 - sharePct : 0;
             splitSummaryEl.innerHTML = `
-                <div class="d-flex justify-content-between mb-1">
-                    <span>Single / Private Rides:</span>
-                    <span class="fw-bold text-dark">${singleCount} (${totalTyped ? 100 - sharePct : 0}%)</span>
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="fw-medium text-dark"><i class="ti ti-car-suvs me-1 text-success"></i>Auto</span>
+                        <span><span class="fw-bold">${autoCount}</span> <span class="badge bg-green-lt text-green ms-1">${autoPct}%</span></span>
+                    </div>
+                    <div class="progress progress-sm"><div class="progress-bar bg-success" style="width: ${autoPct}%"></div></div>
+                </div>
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="fw-medium text-dark"><i class="ti ti-motorbike me-1 text-primary"></i>Bike / Scooty</span>
+                        <span><span class="fw-bold">${bikeCount}</span> <span class="badge bg-blue-lt text-blue ms-1">${bikePct}%</span></span>
+                    </div>
+                    <div class="progress progress-sm"><div class="progress-bar bg-primary" style="width: ${bikePct}%"></div></div>
+                </div>
+                <hr class="my-1">
+                <div class="d-flex justify-content-between">
+                    <span class="text-secondary">Single / Private Rides</span>
+                    <span class="fw-bold text-dark">${singleCount} (${singlePct}%)</span>
                 </div>
                 <div class="d-flex justify-content-between">
-                    <span>Share Auto Rides:</span>
+                    <span class="text-secondary">Share Auto Rides</span>
                     <span class="fw-bold text-teal">${shareCount} (${sharePct}%)</span>
                 </div>
             `;
+        }
+
+        // 5. Passenger & Driver Gender Analysis
+        analyticsPaxGenderChart = renderGenderBreakdown(
+            "analytics-pax-gender-chart",
+            "analytics-pax-gender-summary",
+            "analytics-pax-gender-total",
+            genderAnalytics.passengers || {},
+            analyticsPaxGenderChart
+        );
+        analyticsDrvGenderChart = renderGenderBreakdown(
+            "analytics-drv-gender-chart",
+            "analytics-drv-gender-summary",
+            "analytics-drv-gender-total",
+            genderAnalytics.drivers || {},
+            analyticsDrvGenderChart
+        );
+
+        // 6. Coupon & Wallet Credit Usage Analysis
+        const couponTotal = Number(discounts.couponDiscountTotal || 0);
+        const couponCount = Number(discounts.couponRidesCount || 0);
+        const walletTotal = Number(discounts.walletCreditUsedTotal || 0);
+        const walletCount = Number(discounts.walletRidesCount || 0);
+        const combinedDiscount = Number(discounts.combinedDiscountTotal ?? (couponTotal + walletTotal));
+
+        if ($("analytics-coupon-total")) $("analytics-coupon-total").textContent = formatInr(couponTotal);
+        if ($("analytics-coupon-count")) $("analytics-coupon-count").textContent = `${couponCount} ride${couponCount === 1 ? "" : "s"}`;
+        if ($("analytics-wallet-total")) $("analytics-wallet-total").textContent = formatInr(walletTotal);
+        if ($("analytics-wallet-count")) $("analytics-wallet-count").textContent = `${walletCount} ride${walletCount === 1 ? "" : "s"}`;
+        if ($("analytics-combined-discount")) $("analytics-combined-discount").textContent = formatInr(combinedDiscount);
+
+        const topCouponsEl = $("analytics-top-coupons-list");
+        if (topCouponsEl) {
+            const topCoupons = Array.isArray(discounts.topCoupons) ? discounts.topCoupons : [];
+            topCouponsEl.innerHTML = topCoupons.length
+                ? topCoupons
+                      .map(
+                          (c) => `
+                          <div class="d-flex justify-content-between align-items-center">
+                              <span class="badge bg-orange-lt text-orange fw-bold">${escapeHtml(c.code)}</span>
+                              <span class="text-secondary">${c.count} used · <strong class="text-dark">${formatInr(c.discountTotal)}</strong></span>
+                          </div>`
+                      )
+                      .join("")
+                : `<div class="text-secondary">No coupon redemptions in this period.</div>`;
+        }
+
+        const dwCtx = document.getElementById("analytics-discount-wallet-chart");
+        if (dwCtx && window.Chart) {
+            if (analyticsDiscountWalletChart) analyticsDiscountWalletChart.destroy();
+            analyticsDiscountWalletChart = new window.Chart(dwCtx, {
+                type: "bar",
+                data: {
+                    labels,
+                    datasets: [
+                        {
+                            label: "Coupon Discount (₹)",
+                            data: dayRows.map((d) => Number(d.couponDiscount ?? 0)),
+                            backgroundColor: "#f76707",
+                            borderRadius: 4,
+                        },
+                        {
+                            label: "Wallet Credit Used (₹)",
+                            data: dayRows.map((d) => Number(d.walletCreditUsed ?? 0)),
+                            backgroundColor: "#7950f2",
+                            borderRadius: 4,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: "index", intersect: false },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: { callback: (val) => `₹${val}` },
+                        },
+                    },
+                },
+            });
         }
     } catch (error) {
         toast(error.message, "error");

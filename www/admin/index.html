@@ -1151,7 +1151,9 @@
                             <div class="row align-items-center">
                                 <div class="col">
                                     <div class="page-pretitle">Reports &amp; Insights</div>
-                                    <h2 class="page-title h2 fw-bold">Analytics</h2>
+                                    <h2 class="page-title h2 fw-bold d-flex align-items-center gap-2">
+                                        <i class="ti ti-chart-infographic text-primary"></i>Analytics
+                                    </h2>
                                 </div>
                                 <div class="col-auto ms-auto d-flex align-items-center gap-2">
                                     <span class="text-secondary small">Period:</span>
@@ -1168,58 +1170,122 @@
                         <!-- Analytics KPI Summary Cards -->
                         <div class="row row-cards mb-3">
                             <div class="col-sm-6 col-lg-3">
-                                <div class="card card-sm border-0 shadow-xs">
+                                <div class="card card-sm border-0 shadow-xs h-100">
                                     <div class="card-body">
-                                        <div class="subheader text-secondary">Total Rides in Period</div>
-                                        <div class="h2 fw-bold mb-0 mt-1" id="analytics-kpi-total-rides">0</div>
-                                        <div class="text-secondary small mt-1" id="analytics-kpi-distance">0 km total distance</div>
+                                        <div class="row align-items-center">
+                                            <div class="col-auto">
+                                                <span class="bg-primary text-white avatar">
+                                                    <i class="ti ti-route"></i>
+                                                </span>
+                                            </div>
+                                            <div class="col">
+                                                <div class="subheader text-secondary">Total Rides in Period</div>
+                                                <div class="h2 fw-bold mb-0" id="analytics-kpi-total-rides">0</div>
+                                                <div class="text-secondary small mt-1" id="analytics-kpi-distance">0 km total distance</div>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
                             <div class="col-sm-6 col-lg-3">
-                                <div class="card card-sm border-0 shadow-xs">
+                                <div class="card card-sm border-0 shadow-xs h-100">
                                     <div class="card-body">
-                                        <div class="subheader text-secondary">Completion Rate</div>
-                                        <div class="h2 fw-bold text-success mb-0 mt-1" id="analytics-kpi-completion-rate">0%</div>
-                                        <div class="text-secondary small mt-1" id="analytics-kpi-completed-count">0 completed rides</div>
+                                        <div class="row align-items-center">
+                                            <div class="col-auto">
+                                                <span class="bg-success text-white avatar">
+                                                    <i class="ti ti-circle-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="col">
+                                                <div class="subheader text-secondary">Completion Rate</div>
+                                                <div class="h2 fw-bold text-success mb-0" id="analytics-kpi-completion-rate">0%</div>
+                                                <div class="text-secondary small mt-1" id="analytics-kpi-completed-count">0 completed rides</div>
+                                            </div>
+                                        </div>
+                                        <div class="progress progress-sm mt-2">
+                                            <div class="progress-bar bg-success" id="analytics-kpi-completion-bar" style="width: 0%" role="progressbar"></div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
                             <div class="col-sm-6 col-lg-3">
-                                <div class="card card-sm border-0 shadow-xs">
+                                <div class="card card-sm border-0 shadow-xs h-100">
                                     <div class="card-body">
-                                        <div class="subheader text-secondary">Cancellation Rate</div>
-                                        <div class="h2 fw-bold text-danger mb-0 mt-1" id="analytics-kpi-cancel-rate">0%</div>
-                                        <div class="text-secondary small mt-1" id="analytics-kpi-cancelled-count">0 cancelled rides</div>
+                                        <div class="row align-items-center">
+                                            <div class="col-auto">
+                                                <span class="bg-danger text-white avatar">
+                                                    <i class="ti ti-circle-x"></i>
+                                                </span>
+                                            </div>
+                                            <div class="col">
+                                                <div class="subheader text-secondary">Cancellation Rate</div>
+                                                <div class="h2 fw-bold text-danger mb-0" id="analytics-kpi-cancel-rate">0%</div>
+                                                <div class="text-secondary small mt-1" id="analytics-kpi-cancelled-count">0 cancelled rides</div>
+                                            </div>
+                                        </div>
+                                        <div class="progress progress-sm mt-2">
+                                            <div class="progress-bar bg-danger" id="analytics-kpi-cancel-bar" style="width: 0%" role="progressbar"></div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
                             <div class="col-sm-6 col-lg-3">
-                                <div class="card card-sm border-0 shadow-xs">
+                                <div class="card card-sm border-0 shadow-xs h-100">
                                     <div class="card-body">
-                                        <div class="subheader text-secondary">Gross Fare Revenue</div>
-                                        <div class="h2 fw-bold text-primary mb-0 mt-1" id="analytics-kpi-revenue">₹0</div>
-                                        <div class="text-secondary small mt-1" id="analytics-kpi-avg-fare">Avg ₹0 / completed ride</div>
+                                        <div class="row align-items-center">
+                                            <div class="col-auto">
+                                                <span class="bg-teal text-white avatar">
+                                                    <i class="ti ti-cash-banknote"></i>
+                                                </span>
+                                            </div>
+                                            <div class="col">
+                                                <div class="subheader text-secondary">Payments Collected</div>
+                                                <div class="h2 fw-bold text-teal mb-0" id="analytics-kpi-payments-collected">₹0</div>
+                                                <div class="text-secondary small mt-1" id="analytics-kpi-payments-meta">0 accepted records</div>
+                                            </div>
+                                        </div>
+                                        <div class="text-secondary small mt-2 d-flex justify-content-between align-items-center">
+                                            <span>All-time: <strong class="text-dark" id="analytics-kpi-alltime-collected">₹0</strong></span>
+                                            <span class="badge bg-green-lt text-green">Verified Only</span>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
+                        <!-- Main Combo Chart: Rides & Payments collection -->
                         <div class="card shadow-xs border-0 mb-3">
                             <div class="card-header">
                                 <h3 class="card-title fw-bold" id="analytics-daily-chart-title">
-                                    <i class="ti ti-chart-bar me-2 text-primary"></i>Rides &amp; Revenue (Last 14 Days)
+                                    <i class="ti ti-chart-bar me-2 text-primary"></i>Rides &amp; Payments collection
                                 </h3>
+                                <div class="card-actions d-flex flex-wrap gap-2 align-items-center">
+                                    <span class="badge bg-green-lt text-green" id="analytics-badge-submission-total">
+                                        <i class="ti ti-shield-check me-1"></i>Submissions: ₹0
+                                    </span>
+                                    <span class="badge bg-azure-lt text-azure" id="analytics-badge-manual-total">
+                                        <i class="ti ti-receipt me-1"></i>Manual: ₹0
+                                    </span>
+                                    <span class="badge bg-blue-lt text-blue" id="analytics-kpi-revenue" title="Total completed ride fares in selected period">
+                                        <i class="ti ti-coin-rupee me-1"></i>Gross Fare: ₹0
+                                    </span>
+                                </div>
                             </div>
                             <div class="card-body">
                                 <div style="position: relative; height: 320px; width: 100%;">
                                     <canvas id="rides-daily-chart"></canvas>
                                 </div>
                             </div>
+                            <div class="card-footer bg-transparent py-2 d-flex flex-wrap justify-content-between align-items-center gap-2 small text-secondary">
+                                <span>
+                                    <i class="ti ti-info-circle me-1"></i>Only accepted &amp; verified fee payment submissions and recorded manual payments are counted. Pending or declined records are excluded.
+                                </span>
+                                <span id="analytics-kpi-avg-fare">Avg ₹0 / completed ride</span>
+                            </div>
                         </div>
 
-                        <!-- Analytics Breakdown Row: Cancellation Breakdown + Vehicle/Ride-Type Split -->
-                        <div class="row row-cards">
+                        <!-- Analytics Breakdown Row 1: Cancellation Breakdown + Vehicle/Ride-Type Split -->
+                        <div class="row row-cards mb-3">
                             <div class="col-lg-6">
                                 <div class="card shadow-xs border-0 h-100">
                                     <div class="card-header">
@@ -1229,12 +1295,12 @@
                                     </div>
                                     <div class="card-body">
                                         <div class="row align-items-center g-3">
-                                            <div class="col-sm-6">
+                                            <div class="col-sm-5">
                                                 <div style="position: relative; height: 210px; width: 100%;">
                                                     <canvas id="analytics-cancellation-chart"></canvas>
                                                 </div>
                                             </div>
-                                            <div class="col-sm-6">
+                                            <div class="col-sm-7">
                                                 <div class="fw-bold small text-secondary text-uppercase mb-2">Top Cancellation Reasons</div>
                                                 <div id="analytics-cancel-reasons-list" class="d-flex flex-column gap-2 small">
                                                     <div class="text-secondary">No cancellations in selected period.</div>
@@ -1248,21 +1314,136 @@
                                 <div class="card shadow-xs border-0 h-100">
                                     <div class="card-header">
                                         <h3 class="card-title fw-bold">
-                                            <i class="ti ti-car me-2 text-azure"></i>Vehicle &amp; Ride-Type Split
+                                            <i class="ti ti-motorbike me-2 text-azure"></i>Vehicle &amp; Ride-Type Split
                                         </h3>
                                     </div>
                                     <div class="card-body">
                                         <div class="row align-items-center g-3">
-                                            <div class="col-sm-6">
+                                            <div class="col-sm-5">
                                                 <div style="position: relative; height: 210px; width: 100%;">
                                                     <canvas id="analytics-vehicle-split-chart"></canvas>
                                                 </div>
                                             </div>
-                                            <div class="col-sm-6">
+                                            <div class="col-sm-7">
                                                 <div class="fw-bold small text-secondary text-uppercase mb-2">Distribution Summary</div>
                                                 <div id="analytics-vehicle-split-summary" class="d-flex flex-column gap-2 small">
                                                     <div class="text-secondary">Loading split...</div>
                                                 </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Analytics Demographics Row 2: Passenger Gender + Driver Gender -->
+                        <div class="row row-cards mb-3">
+                            <div class="col-lg-6">
+                                <div class="card shadow-xs border-0 h-100">
+                                    <div class="card-header">
+                                        <h3 class="card-title fw-bold">
+                                            <i class="ti ti-users me-2 text-indigo"></i>Passenger Gender Analysis
+                                        </h3>
+                                        <div class="card-actions">
+                                            <span class="badge bg-indigo-lt text-indigo" id="analytics-pax-gender-total">0 Total</span>
+                                        </div>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="row align-items-center g-3">
+                                            <div class="col-sm-5">
+                                                <div style="position: relative; height: 200px; width: 100%;">
+                                                    <canvas id="analytics-pax-gender-chart"></canvas>
+                                                </div>
+                                            </div>
+                                            <div class="col-sm-7">
+                                                <div id="analytics-pax-gender-summary" class="d-flex flex-column gap-2 small">
+                                                    <div class="text-secondary">Loading demographics...</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-lg-6">
+                                <div class="card shadow-xs border-0 h-100">
+                                    <div class="card-header">
+                                        <h3 class="card-title fw-bold">
+                                            <i class="ti ti-steering-wheel me-2 text-teal"></i>Driver Gender Analysis
+                                        </h3>
+                                        <div class="card-actions">
+                                            <span class="badge bg-teal-lt text-teal" id="analytics-drv-gender-total">0 Total</span>
+                                        </div>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="row align-items-center g-3">
+                                            <div class="col-sm-5">
+                                                <div style="position: relative; height: 200px; width: 100%;">
+                                                    <canvas id="analytics-drv-gender-chart"></canvas>
+                                                </div>
+                                            </div>
+                                            <div class="col-sm-7">
+                                                <div id="analytics-drv-gender-summary" class="d-flex flex-column gap-2 small">
+                                                    <div class="text-secondary">Loading demographics...</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Analytics Incentives Row 3: Coupon & Wallet Credit Usage -->
+                        <div class="row row-cards">
+                            <div class="col-lg-7">
+                                <div class="card shadow-xs border-0 h-100">
+                                    <div class="card-header">
+                                        <h3 class="card-title fw-bold">
+                                            <i class="ti ti-discount-2 me-2 text-orange"></i>Coupon &amp; Wallet Credit Usage
+                                        </h3>
+                                    </div>
+                                    <div class="card-body">
+                                        <div style="position: relative; height: 250px; width: 100%;">
+                                            <canvas id="analytics-discount-wallet-chart"></canvas>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-lg-5">
+                                <div class="card shadow-xs border-0 h-100">
+                                    <div class="card-header">
+                                        <h3 class="card-title fw-bold">
+                                            <i class="ti ti-wallet me-2 text-purple"></i>Discounts &amp; Wallet Summary
+                                        </h3>
+                                    </div>
+                                    <div class="card-body d-flex flex-column gap-3">
+                                        <div class="row g-2">
+                                            <div class="col-6">
+                                                <div class="card card-sm bg-orange-lt border-0 h-100">
+                                                    <div class="card-body p-2">
+                                                        <div class="subheader text-orange">Coupons Used</div>
+                                                        <div class="h3 fw-bold mb-0 text-dark" id="analytics-coupon-total">₹0</div>
+                                                        <div class="small text-secondary" id="analytics-coupon-count">0 rides</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6">
+                                                <div class="card card-sm bg-purple-lt border-0 h-100">
+                                                    <div class="card-body p-2">
+                                                        <div class="subheader text-purple">Wallet Credits</div>
+                                                        <div class="h3 fw-bold mb-0 text-dark" id="analytics-wallet-total">₹0</div>
+                                                        <div class="small text-secondary" id="analytics-wallet-count">0 rides</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="d-flex justify-content-between align-items-center p-2 rounded bg-light">
+                                            <span class="small fw-semibold text-secondary">Combined Subsidy / Savings</span>
+                                            <span class="fw-bold text-dark" id="analytics-combined-discount">₹0</span>
+                                        </div>
+                                        <div>
+                                            <div class="fw-bold small text-secondary text-uppercase mb-2">Top Coupon Codes</div>
+                                            <div id="analytics-top-coupons-list" class="d-flex flex-column gap-2 small">
+                                                <div class="text-secondary">No coupon redemptions in this period.</div>
                                             </div>
                                         </div>
                                     </div>
@@ -2957,6 +3138,6 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@tabler/core@latest/dist/js/tabler.min.js"></script>
-    <script type="module" src="/admin/js/admin-app.js?v=2.7.1"></script>
+    <script type="module" src="/admin/js/admin-app.js?v=2.8.0"></script>
 </body>
 </html>

@@ -4012,35 +4012,127 @@ def update_ride(
 # Analytics (Restricted for Managers)
 # ---------------------------------------------------------------------------
 
+_CANCEL_REASON_LABELS: dict[str, str] = {
+    "switched_to_pending_request": "Switched to Pending Request",
+    "driver_cancelled": "Cancelled by Driver",
+    "cancelled_by_driver": "Cancelled by Driver",
+    "passenger_cancelled": "Cancelled by Passenger",
+    "cancelled_by_passenger": "Cancelled by Passenger",
+    "cancelled_by_admin": "Cancelled by Admin",
+    "no_driver_available": "No Driver Available",
+    "no_drivers_found": "No Drivers Found",
+    "driver_unreachable": "Driver Unreachable",
+    "passenger_no_show": "Passenger No Show",
+    "changed_mind": "Changed Mind",
+    "driver_too_far": "Driver Too Far Away",
+    "driver_took_too_long": "Driver Took Too Long",
+    "auto_expired": "Request Timed Out",
+    "timeout": "Request Timed Out",
+    "expired": "Request Expired",
+}
+
+
+def _humanize_cancel_reason(raw: str) -> str:
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        return "Unspecified Reason"
+    lowered = cleaned.lower()
+    if lowered in _CANCEL_REASON_LABELS:
+        return _CANCEL_REASON_LABELS[lowered]
+    # Replace underscores/dashes with spaces and title-case if it looks like a code
+    if "_" in cleaned or "-" in cleaned:
+        normalized = " ".join(cleaned.replace("_", " ").replace("-", " ").split())
+        return normalized.title()
+    return cleaned[0].upper() + cleaned[1:] if cleaned == lowered else cleaned
+
+
 @router.get("/analytics/rides-daily")
 def rides_daily_analytics(
     admin_user: dict[str, Any] = Depends(require_admin_or_super_admin),
     days: int = Query(default=14),
 ) -> dict[str, Any]:
+    from ..core.payment_counter import get_daily_payment_collections, get_payment_collection_summary
+    from ..core.service_day import IST
+
     days = max(1, min(days, 90))
     now = now_utc()
-    start_bound = datetime(now.year, now.month, now.day, tzinfo=timezone.utc) - timedelta(days=days - 1)
+    now_ist = now.astimezone(IST)
+    start_ist = datetime(now_ist.year, now_ist.month, now_ist.day, tzinfo=IST) - timedelta(days=days - 1)
+    start_bound = start_ist.astimezone(timezone.utc)
 
     db = _db()
     rides_query = db.collection("rides").where("createdAt", ">=", start_bound)
     docs = [_doc_dict(d) for d in _stream(rides_query)]
 
+    date_keys: list[str] = []
     buckets: dict[str, dict[str, Any]] = {}
     for i in range(days):
-        d = (start_bound + timedelta(days=i)).strftime("%Y-%m-%d")
-        buckets[d] = {"date": d, "rides": 0, "completed": 0, "cancelled": 0, "fare": 0.0, "distanceKm": 0.0}
+        d = (start_ist + timedelta(days=i)).strftime("%Y-%m-%d")
+        date_keys.append(d)
+        buckets[d] = {
+            "date": d,
+            "rides": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "fare": 0.0,
+            "distanceKm": 0.0,
+            "paymentsCollected": 0.0,
+            "manualPayments": 0.0,
+            "submissionPayments": 0.0,
+            "acceptedPaymentsCount": 0,
+            "couponDiscount": 0.0,
+            "walletCreditUsed": 0.0,
+            "couponRides": 0,
+            "walletRides": 0,
+        }
+
+    # Pull accepted payment collection internal counters for the selected IST date window
+    daily_payments = get_daily_payment_collections(db, date_keys)
+    payments_all_time = get_payment_collection_summary(db)
+    period_collected = 0.0
+    period_manual_collected = 0.0
+    period_submission_collected = 0.0
+    period_accepted_count = 0
+    period_manual_count = 0
+    period_submission_count = 0
+    for dk in date_keys:
+        dp = daily_payments.get(dk) or {}
+        tot = float(dp.get("totalAmount") or 0.0)
+        man = float(dp.get("manualAmount") or 0.0)
+        sub = float(dp.get("submissionAmount") or 0.0)
+        cnt = int(dp.get("acceptedCount") or 0)
+        m_cnt = int(dp.get("manualCount") or 0)
+        s_cnt = int(dp.get("submissionCount") or 0)
+        buckets[dk]["paymentsCollected"] = round(tot, 2)
+        buckets[dk]["manualPayments"] = round(man, 2)
+        buckets[dk]["submissionPayments"] = round(sub, 2)
+        buckets[dk]["acceptedPaymentsCount"] = cnt
+        period_collected += tot
+        period_manual_collected += man
+        period_submission_collected += sub
+        period_accepted_count += cnt
+        period_manual_count += m_cnt
+        period_submission_count += s_cnt
 
     cancel_by_passenger = 0
     cancel_by_driver = 0
     cancel_by_admin_or_system = 0
     cancel_reasons: dict[str, int] = {}
 
-    vehicle_split: dict[str, int] = {"auto": 0, "bike": 0, "car": 0, "share": 0, "single": 0}
+    # Platform only supports Auto and Bike/Scooty (no car type)
+    vehicle_split: dict[str, int] = {"auto": 0, "bike": 0, "share": 0, "single": 0}
     total_rides = 0
     total_completed = 0
     total_cancelled = 0
     total_revenue = 0.0
     total_distance_km = 0.0
+
+    # Coupon & Wallet credit tracking within period
+    coupon_rides_count = 0
+    coupon_discount_total = 0.0
+    wallet_rides_count = 0
+    wallet_credit_used_total = 0.0
+    coupon_code_stats: dict[str, dict[str, Any]] = {}
 
     for data in docs:
         created = data.get("createdAt")
@@ -4060,18 +4152,32 @@ def rides_daily_analytics(
         if dt_val is None or dt_val < start_bound:
             continue
 
-        key = dt_val.strftime("%Y-%m-%d")
+        key = dt_val.astimezone(IST).strftime("%Y-%m-%d")
         bucket = buckets.setdefault(
-            key, {"date": key, "rides": 0, "completed": 0, "cancelled": 0, "fare": 0.0, "distanceKm": 0.0}
+            key,
+            {
+                "date": key,
+                "rides": 0,
+                "completed": 0,
+                "cancelled": 0,
+                "fare": 0.0,
+                "distanceKm": 0.0,
+                "paymentsCollected": 0.0,
+                "manualPayments": 0.0,
+                "submissionPayments": 0.0,
+                "acceptedPaymentsCount": 0,
+                "couponDiscount": 0.0,
+                "walletCreditUsed": 0.0,
+                "couponRides": 0,
+                "walletRides": 0,
+            },
         )
         bucket["rides"] += 1
         total_rides += 1
 
         v_type = str(data.get("vehicle_type") or data.get("vehicleType") or "auto").strip().lower()
-        if v_type in ("bike", "scooty", "two_wheeler"):
+        if v_type in ("bike", "scooty", "scooter", "two_wheeler", "2w", "bike/scooty"):
             vehicle_split["bike"] += 1
-        elif v_type in ("car", "cab", "sedan", "suv"):
-            vehicle_split["car"] += 1
         else:
             vehicle_split["auto"] += 1
 
@@ -4080,6 +4186,36 @@ def rides_daily_analytics(
             vehicle_split["share"] += 1
         else:
             vehicle_split["single"] += 1
+
+        # Coupon & wallet usage (counts across rides in period)
+        coupon_applied = data.get("couponApplied") if isinstance(data.get("couponApplied"), dict) else {}
+        coupon_paise = int(
+            coupon_applied.get("discountPaise")
+            or data.get("couponDiscountAmountPaise")
+            or int(round(float(coupon_applied.get("discountAmount") or 0) * 100))
+        )
+        coupon_code = str(coupon_applied.get("code") or data.get("couponCode") or "").strip().upper()
+        if coupon_paise > 0 or coupon_code:
+            coupon_inr = max(0.0, coupon_paise / 100.0)
+            coupon_rides_count += 1
+            coupon_discount_total += coupon_inr
+            bucket["couponRides"] += 1
+            bucket["couponDiscount"] += coupon_inr
+            code_key = coupon_code or "PROMO"
+            entry = coupon_code_stats.setdefault(code_key, {"code": code_key, "count": 0, "discountTotal": 0.0})
+            entry["count"] += 1
+            entry["discountTotal"] += coupon_inr
+
+        wallet_paise = int(
+            data.get("walletPaidAmountPaise")
+            or int(round(float(data.get("walletPaidAmount") or 0) * 100))
+        )
+        if wallet_paise > 0:
+            wallet_inr = wallet_paise / 100.0
+            wallet_rides_count += 1
+            wallet_credit_used_total += wallet_inr
+            bucket["walletRides"] += 1
+            bucket["walletCreditUsed"] += wallet_inr
 
         status = str(data.get("status") or "").strip().lower()
         if status == "completed":
@@ -4104,12 +4240,37 @@ def rides_daily_analytics(
             else:
                 cancel_by_admin_or_system += 1
             if reason_raw:
-                cancel_reasons[reason_raw] = cancel_reasons.get(reason_raw, 0) + 1
+                label = _humanize_cancel_reason(reason_raw)
+                cancel_reasons[label] = cancel_reasons.get(label, 0) + 1
+
+    # Gender demographics for passengers and drivers
+    pax_gender = {"male": 0, "female": 0, "others": 0, "total": 0}
+    drv_gender = {"male": 0, "female": 0, "others": 0, "total": 0}
+    try:
+        user_docs = [_doc_dict(d) for d in _stream(db.collection("users"))]
+    except Exception:
+        user_docs = []
+
+    for u in user_docs:
+        role = str(u.get("role") or "").strip().lower()
+        raw_g = str(u.get("gender") or "").strip().lower()
+        g_key = "male" if raw_g == "male" else ("female" if raw_g == "female" else "others")
+        if role == "driver":
+            drv_gender[g_key] += 1
+            drv_gender["total"] += 1
+        elif role == "passenger":
+            pax_gender[g_key] += 1
+            pax_gender["total"] += 1
 
     ordered = sorted(buckets.values(), key=lambda b: b["date"])
     for b in ordered:
         b["fare"] = round(b["fare"], 2)
         b["distanceKm"] = round(b["distanceKm"], 2)
+        b["paymentsCollected"] = round(b["paymentsCollected"], 2)
+        b["manualPayments"] = round(b["manualPayments"], 2)
+        b["submissionPayments"] = round(b["submissionPayments"], 2)
+        b["couponDiscount"] = round(b["couponDiscount"], 2)
+        b["walletCreditUsed"] = round(b["walletCreditUsed"], 2)
 
     completion_rate = round((total_completed / total_rides * 100), 1) if total_rides > 0 else 0.0
     cancellation_rate = round((total_cancelled / total_rides * 100), 1) if total_rides > 0 else 0.0
@@ -4118,6 +4279,15 @@ def rides_daily_analytics(
     top_cancel_reasons = [
         {"reason": k, "count": v}
         for k, v in sorted(cancel_reasons.items(), key=lambda x: x[1], reverse=True)[:6]
+    ]
+
+    top_coupons = [
+        {
+            "code": v["code"],
+            "count": v["count"],
+            "discountTotal": round(v["discountTotal"], 2),
+        }
+        for v in sorted(coupon_code_stats.values(), key=lambda x: (x["count"], x["discountTotal"]), reverse=True)[:5]
     ]
 
     return {
@@ -4137,6 +4307,22 @@ def rides_daily_analytics(
             "avgFarePerCompletedRide": avg_fare,
             "averageFare": avg_fare,
             "totalDistanceKm": round(total_distance_km, 2),
+            "paymentsCollected": round(period_collected, 2),
+            "manualPaymentsCollected": round(period_manual_collected, 2),
+            "submissionPaymentsCollected": round(period_submission_collected, 2),
+            "acceptedPaymentsCount": period_accepted_count,
+        },
+        "paymentsSummary": {
+            "periodCollected": round(period_collected, 2),
+            "periodManualCollected": round(period_manual_collected, 2),
+            "periodSubmissionCollected": round(period_submission_collected, 2),
+            "periodAcceptedCount": period_accepted_count,
+            "periodManualCount": period_manual_count,
+            "periodSubmissionCount": period_submission_count,
+            "allTimeCollected": payments_all_time["totalCollectedAmount"],
+            "allTimeManualCollected": payments_all_time["manualCollectedAmount"],
+            "allTimeSubmissionCollected": payments_all_time["submissionCollectedAmount"],
+            "allTimeAcceptedCount": payments_all_time["totalAcceptedCount"],
         },
         "cancellationBreakdown": {
             "byPassenger": cancel_by_passenger,
@@ -4151,12 +4337,23 @@ def rides_daily_analytics(
             "byVehicle": {
                 "auto": vehicle_split["auto"],
                 "bike": vehicle_split["bike"],
-                "car": vehicle_split["car"],
             },
             "byRideType": {
                 "share": vehicle_split["share"],
                 "single": vehicle_split["single"],
             },
+        },
+        "genderAnalytics": {
+            "passengers": pax_gender,
+            "drivers": drv_gender,
+        },
+        "discountsAndWallet": {
+            "couponRidesCount": coupon_rides_count,
+            "couponDiscountTotal": round(coupon_discount_total, 2),
+            "walletRidesCount": wallet_rides_count,
+            "walletCreditUsedTotal": round(wallet_credit_used_total, 2),
+            "combinedDiscountTotal": round(coupon_discount_total + wallet_credit_used_total, 2),
+            "topCoupons": top_coupons,
         },
     }
 

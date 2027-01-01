@@ -986,6 +986,21 @@ def admin_record_manual_payment(
         }
         doc_ref.set(payload, merge=True)
 
+        # Increment internal accepted payments collection counter for manual payment
+        try:
+            from ..core.payment_counter import record_accepted_payment
+
+            record_accepted_payment(
+                db,
+                event_key=f"manual_{doc_ref.id}",
+                amount_inr=amount_inr,
+                source="manual",
+                driver_id=driver_uid,
+                reference_id=doc_ref.id,
+            )
+        except Exception as counter_err:
+            logger.warning("Failed to update payment collection counter for manual payment %s: %s", doc_ref.id, counter_err)
+
         write_audit_log(
             admin_user=admin_user,
             action="driver_payment_manual_recorded",
@@ -1039,6 +1054,7 @@ def admin_approve_driver_payment(
         raise ApiError("Payment submission record not found.", 404)
 
     payment_data = snap.to_dict() or {}
+    was_already_approved = str(payment_data.get("status") or "").strip().lower() == "approved"
     admin_email = admin_user.get("email") or admin_user.get("uid", "admin")
 
     week_id = payment_data.get("weekId") or payment_data.get("week_id")
@@ -1057,6 +1073,21 @@ def admin_approve_driver_payment(
     }
 
     doc_ref.update(updates)
+
+    if not was_already_approved:
+        try:
+            from ..core.payment_counter import record_accepted_payment
+
+            record_accepted_payment(
+                db,
+                event_key=f"pymt_{payment_id}",
+                amount_inr=float(payment_data.get("amount") or 0.0),
+                source="manual" if payment_data.get("isManualRecord") else "submission",
+                driver_id=payment_data.get("driverId"),
+                reference_id=payment_id,
+            )
+        except Exception as counter_err:
+            logger.warning("Failed to update payment collection counter for approved payment %s: %s", payment_id, counter_err)
 
     write_audit_log(
         admin_user=admin_user,

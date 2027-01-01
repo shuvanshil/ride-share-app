@@ -1456,7 +1456,23 @@ def decide_payment_allocation(
         else:
             _tx_update(txn, batch_ref, {"updated_at": now_str})
 
-        return {"ok": True, "allocation": updated_alloc, "uid": uid}
+        return {"ok": True, "allocation": updated_alloc, "uid": uid, "newlyApproved": clean_dec == "approve"}
 
     result = _run_tx(db, _decide_tx)
+    if result.get("newlyApproved") and clean_dec == "approve":
+        alloc_out = result.get("allocation") or {}
+        try:
+            from .payment_counter import record_accepted_payment
+
+            record_accepted_payment(
+                db,
+                event_key=f"batch_{batch_id}_{fee_id}",
+                amount_paise=int(alloc_out.get("amount_paise") or 0),
+                source="submission",
+                driver_id=result.get("uid"),
+                reference_id=batch_id,
+            )
+        except Exception:
+            pass
+    result.pop("newlyApproved", None)
     return result
