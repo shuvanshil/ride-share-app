@@ -1,5 +1,6 @@
 // A table component built following Tabler UI component guidelines:
 // https://docs.tabler.io/ui/components/tables
+import { toast } from "./admin-toast.js?v=2.7.1";
 
 export class DataTable {
     /**
@@ -427,7 +428,7 @@ function downloadBlob(blob, filename) {
 }
 
 function downloadFallbackNotice() {
-    alert("Excel export library did not load. Try again in a moment, or use Export CSV.");
+    toast("Excel export library did not load. Try again in a moment, or use Export CSV.", "error");
 }
 
 function escapeHtml(value) {

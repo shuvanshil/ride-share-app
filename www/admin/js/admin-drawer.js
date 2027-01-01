@@ -1,5 +1,6 @@
 // Reusable drawer shell for driver profile, ride detail, and editable forms,
 // styled with Tabler UI components and icons.
+import { showTablerConfirm } from "./admin-confirm.js?v=2.7.1";
 
 const root = document.getElementById("admin-drawer-root");
 const panel = document.getElementById("admin-drawer-panel");
@@ -16,9 +17,15 @@ function open() {
     requestAnimationFrame(() => panel.classList.add("is-open"));
 }
 
-export function closeDrawer(force = false) {
+export async function closeDrawer(force = false) {
     if (!force && dirty) {
-        if (!confirm("Discard unsaved changes?")) return;
+        const discard = await showTablerConfirm("You have unsaved changes. Discard them and close this drawer?", {
+            title: "Discard Changes?",
+            variant: "warning",
+            confirmText: "Discard",
+            cancelText: "Keep Editing",
+        });
+        if (!discard) return;
     }
     dirty = false;
     panel.classList.remove("is-open");

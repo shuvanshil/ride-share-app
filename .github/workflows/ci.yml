@@ -1,0 +1,62 @@
+name: CI Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install pytest httpx
+
+      - name: Check JavaScript syntax
+        run: |
+          set -e
+          for f in $(find www/admin/js www/js -name '*.js'); do
+            node --check "$f"
+          done
+
+      - name: Check Python syntax
+        run: |
+          python -m compileall -q api
+
+      - name: Verify api/ and www/api/ parity
+        run: |
+          python -c "
+          import os, hashlib, sys
+          diffs = []
+          for root, dirs, files in os.walk('api'):
+              dirs[:] = [d for d in dirs if d != '__pycache__']
+              for f in files:
+                  if f.endswith('.pyc'): continue
+                  sp = os.path.join(root, f)
+                  rel = os.path.relpath(sp, 'api')
+                  dp = os.path.join('www/api', rel)
+                  if not os.path.exists(dp) or hashlib.sha256(open(sp,'rb').read()).digest() != hashlib.sha256(open(dp,'rb').read()).digest():
+                      diffs.append(rel)
+          if diffs:
+              print('Drift between api/ and www/api/:', diffs)
+              sys.exit(1)
+          print('api/ and www/api/ are in sync.')
+          "
+
+      - name: Run pytest
+        run: |
+          pytest api/tests/test_failures.py api/tests/test_dispatch_pools.py api/tests/test_pending_ride_lifecycle.py api/tests/test_notifications_and_reverse_geocode.py -q

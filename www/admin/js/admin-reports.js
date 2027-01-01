@@ -620,7 +620,7 @@ async function handleBulkDelete() {
     if (ids.length === 0) return;
 
     const resolvedIds = ids.filter((id) => {
-        const r = reportsState.reports.find((item) => (item.failureId || item.id) === id);
+        const r = reportsState.reports.find((item) => (item.id || item.failureId) === id);
         return r && String(r.status || "open").toLowerCase() === "resolved";
     });
     const unresolvedCount = ids.length - resolvedIds.length;

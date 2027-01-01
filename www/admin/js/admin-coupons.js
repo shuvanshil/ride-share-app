@@ -83,6 +83,14 @@ export function initAdminCoupons() {
         btnAddPassenger.onclick = handleAddRestrictedPassenger;
     }
 
+    // Passenger picker search input
+    const passengerSearchInput = document.getElementById("input-coupon-passenger-search");
+    if (passengerSearchInput) {
+        passengerSearchInput.addEventListener("input", () => {
+            populatePassengerDropdown(passengerSearchInput.value);
+        });
+    }
+
     // Redemptions Modal triggers
     const closeRedemptionsBtn = document.getElementById("btn-close-coupon-redemptions");
     if (closeRedemptionsBtn) {
@@ -350,12 +358,28 @@ async function ensurePassengersLoaded() {
     }
 }
 
-function populatePassengerDropdown() {
+function populatePassengerDropdown(filterQuery = "") {
     const picker = document.getElementById("select-coupon-passenger-picker");
     if (!picker) return;
 
-    picker.innerHTML = `<option value="">-- Choose passenger to add --</option>` +
-        cachedPassengers.map(p => {
+    const q = String(filterQuery || "").trim().toLowerCase();
+    const list = q
+        ? cachedPassengers.filter(p => {
+            const uid = String(p.uid || p.id || p.userId || "").toLowerCase();
+            const name = String(p.name || p.displayName || "").toLowerCase();
+            const phone = String(p.phone || p.phoneNumber || "").toLowerCase();
+            const email = String(p.email || "").toLowerCase();
+            return name.includes(q) || phone.includes(q) || email.includes(q) || uid.includes(q);
+        })
+        : cachedPassengers;
+
+    if (list.length === 0) {
+        picker.innerHTML = `<option value="">-- No matching passengers --</option>`;
+        return;
+    }
+
+    picker.innerHTML = `<option value="">-- Choose passenger to add (${list.length}) --</option>` +
+        list.map(p => {
             const uid = p.uid || p.id || p.userId;
             const name = p.name || p.displayName || "Passenger";
             const contact = p.phone || p.phoneNumber || p.email || uid;
@@ -440,6 +464,8 @@ async function openCreateCouponModal(couponToEdit = null, triggerBtn = null) {
     const form = document.getElementById("form-create-coupon");
     if (form) form.reset();
 
+    const passengerSearchInput = document.getElementById("input-coupon-passenger-search");
+    if (passengerSearchInput) passengerSearchInput.value = "";
     await withButtonSpinner(triggerBtn, () => ensurePassengersLoaded(), couponToEdit ? "" : "Loading...");
 
     currentRestrictedPassengers.clear();

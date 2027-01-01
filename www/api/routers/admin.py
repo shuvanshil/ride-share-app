@@ -2330,11 +2330,21 @@ def update_driver(
         if new_status in ("rejected", "suspended", "blocked"):
             presence_update["driverAvailability"] = "offline"
             presence_update["desiredAvailability"] = "offline"
+            presence_update["isConnected"] = False
+            presence_update["isOnline"] = False
+            try:
+                db.collection("dispatchDAP").document(uid).delete()
+            except Exception as dap_err:
+                logger.warning("Failed to remove %s driver %s from dispatchDAP: %s", new_status, uid, dap_err)
         db.collection("driverPresence").document(uid).set(presence_update, merge=True)
-        db.collection("driverMapPresence").document(uid).set(
-            {"verificationStatus": new_status, "updatedAt": fb_firestore.SERVER_TIMESTAMP},
-            merge=True,
-        )
+        map_presence_update: dict[str, Any] = {
+            "verificationStatus": new_status,
+            "updatedAt": fb_firestore.SERVER_TIMESTAMP,
+        }
+        if new_status in ("rejected", "suspended", "blocked"):
+            map_presence_update["driverAvailability"] = "offline"
+            map_presence_update["isOnline"] = False
+        db.collection("driverMapPresence").document(uid).set(map_presence_update, merge=True)
 
     write_audit_log(admin_user, f"driver.{body.action}", "driver", uid, before, updates, body.notes)
     if body.action == "approve":
@@ -4745,6 +4755,12 @@ def list_failure_reports(
     base = base.order_by("lastSeenAt", direction=direction)
 
     items, next_cursor = _paginate(base, cursor, limit, "failureReports")
+    for item in items:
+        doc_id = item.get("id") or item.get("failureId")
+        if doc_id:
+            item["id"] = doc_id
+            item["reportId"] = doc_id
+            item.setdefault("failureId", doc_id)
 
     # Count total open reports for badge
     open_count = 0

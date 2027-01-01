@@ -1,6 +1,6 @@
 import { adminGet, adminPost, adminDelete, createIdempotencyKey } from './admin-api.js?v=2.7.1';
 import { toast as showToast } from './admin-toast.js?v=2.7.1';
-import { showTablerConfirm } from './admin-confirm.js?v=2.7.1';
+import { showTablerConfirm, showTablerPrompt } from './admin-confirm.js?v=2.7.1';
 import { storage, ref, getDownloadURL, listAll } from '../../js/platform/firebase-init.js';
 
 let cachedPayments = [];
@@ -514,7 +514,14 @@ async function handleApproveAllocation(batchId, feeId, btn) {
 }
 
 async function handleDeclineAllocation(batchId, feeId, btn) {
-    const reason = prompt("Enter decline reason for this allocation:", "Payment could not be verified by accounts team.");
+    const reason = await showTablerPrompt({
+        title: "Decline Allocation",
+        message: "Enter decline reason for this allocation:",
+        placeholder: "e.g. Payment could not be verified by accounts team.",
+        defaultValue: "Payment could not be verified by accounts team.",
+        variant: "warning",
+        confirmText: "Decline Allocation",
+    });
     if (reason === null) return;
     await withButtonSpinner(btn, async () => {
         try {
@@ -621,7 +628,14 @@ async function handleApprovePayment(paymentId, btn) {
 
 async function handleDeclinePayment(paymentId, btn) {
     const payment = cachedPayments.find(p => p.paymentId === paymentId);
-    const reason = prompt("Enter decline reason for driver (optional):", "Payment could not be verified by accounts team.");
+    const reason = await showTablerPrompt({
+        title: "Decline Payment",
+        message: "Enter decline reason for driver (optional):",
+        placeholder: "e.g. Payment could not be verified by accounts team.",
+        defaultValue: "Payment could not be verified by accounts team.",
+        variant: "warning",
+        confirmText: "Decline Payment",
+    });
     if (reason === null) return;
 
     await withButtonSpinner(btn, async () => {
