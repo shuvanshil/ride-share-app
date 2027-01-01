@@ -2718,6 +2718,16 @@ select.gy-input:focus {
     line-height: 1;
 }
 
+.wizard-phone-flag-img {
+    width: 24px;
+    height: 16px;
+    border-radius: 2px;
+    object-fit: cover;
+    display: block;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.14);
+}
+
 .wizard-phone-divider {
     width: 1.5px;
     height: 22px;

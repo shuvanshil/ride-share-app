@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" width="900" height="600" aria-label="Flag of India">
+  <rect width="900" height="200" fill="#FF9933"/>
+  <rect y="200" width="900" height="200" fill="#FFFFFF"/>
+  <rect y="400" width="900" height="200" fill="#138808"/>
+  <g transform="translate(450,300)">
+    <circle r="92.5" fill="none" stroke="#000080" stroke-width="15"/>
+    <circle r="17" fill="#000080"/>
+    <g id="s4">
+      <g id="s2">
+        <g id="s1" fill="#000080">
+          <polygon points="0,-17 3.2,-49 0,-85 -3.2,-49"/>
+          <circle cx="11.08" cy="-84.27" r="4"/>
+        </g>
+        <use href="#s1" transform="rotate(15)"/>
+      </g>
+      <use href="#s2" transform="rotate(30)"/>
+    </g>
+    <use href="#s4" transform="rotate(60)"/>
+    <use href="#s4" transform="rotate(120)"/>
+    <use href="#s4" transform="rotate(180)"/>
+    <use href="#s4" transform="rotate(240)"/>
+    <use href="#s4" transform="rotate(300)"/>
+  </g>
+</svg>

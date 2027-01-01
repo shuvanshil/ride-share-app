@@ -433,26 +433,30 @@ function toMsg91Identifier(phone) {
 const phoneCheckCache = new Map();
 
 async function checkPhoneAccount(formattedPhone) {
-    if (!formattedPhone) return { exists: false };
+    if (!formattedPhone) return { exists: false, confirmed: true };
     if (phoneCheckCache.has(formattedPhone)) {
         return phoneCheckCache.get(formattedPhone);
     }
+
+    let definiteCheckSucceeded = false;
 
     try {
         const response = await fetch("/api/auth/check-phone", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ phone: formattedPhone }),
-            signal: AbortSignal.timeout(3000)
+            signal: AbortSignal.timeout(6000)
         });
         if (response.ok) {
             const data = await response.json().catch(() => ({}));
             if (data.ok) {
+                definiteCheckSucceeded = true;
                 const result = {
                     exists: Boolean(data.exists),
                     role: data.role || null,
                     email: data.email || null,
-                    name: data.name || null
+                    name: data.name || null,
+                    confirmed: true
                 };
                 phoneCheckCache.set(formattedPhone, result);
                 return result;
@@ -471,15 +475,25 @@ async function checkPhoneAccount(formattedPhone) {
                 exists: true,
                 role: data.role || "passenger",
                 email: data.email || null,
-                name: data.name || null
+                name: data.name || null,
+                confirmed: true
             };
             phoneCheckCache.set(formattedPhone, result);
             return result;
         }
-    } catch (e) {}
+        // Only treat missing doc as confirmed non-existent if backend didn't fail outright
+        if (docSnap) {
+            definiteCheckSucceeded = true;
+        }
+    } catch (e) {
+        console.warn("Firestore phoneLoginIndex lookup warning:", e);
+    }
 
-    const notFound = { exists: false, role: null, email: null };
-    phoneCheckCache.set(formattedPhone, notFound);
+    // Never poison the cache with a fake { exists: false } when both lookups failed transiently
+    const notFound = { exists: false, role: null, email: null, confirmed: definiteCheckSucceeded };
+    if (definiteCheckSucceeded) {
+        phoneCheckCache.set(formattedPhone, notFound);
+    }
     return notFound;
 }
 
@@ -555,8 +569,11 @@ async function handlePhoneInputEvaluation() {
         const accountInfo = await checkPhoneAccount(formatted);
         // Ensure input hasn't changed during fetch
         if (phoneInput.value.replace(/\D/g, "") === rawVal) {
-            existingAccountData = accountInfo;
-            updatePhase2UI();
+            // If we already know this account exists (e.g. from "Continue as Name"), never downgrade it on a failed lookup
+            if (accountInfo.confirmed || !existingAccountData?.exists) {
+                existingAccountData = accountInfo;
+                updatePhase2UI();
+            }
         }
     } else {
         existingAccountData = null;
@@ -605,12 +622,15 @@ async function handlePhase2Submit() {
 
     try {
         let accountInfo = existingAccountData;
-        if (!accountInfo) {
-            accountInfo = await checkPhoneAccount(formatted);
-            existingAccountData = accountInfo;
+        if (!accountInfo || !accountInfo.confirmed) {
+            const fetched = await checkPhoneAccount(formatted);
+            if (fetched.confirmed || !accountInfo?.exists) {
+                accountInfo = fetched;
+                existingAccountData = accountInfo;
+            }
         }
 
-        if (accountInfo.exists) {
+        if (accountInfo && accountInfo.exists) {
             const isDriver = accountInfo.role === "driver";
             if (authIntent === "driver" && !isDriver) {
                 // Existing passenger registering as driver -> proceed to OTP verification
@@ -624,7 +644,12 @@ async function handlePhase2Submit() {
             return;
         }
 
-        // New account -> proceed to Phase 3 OTP verification
+        if (accountInfo && accountInfo.confirmed === false) {
+            showInlineError(2, t('auth.err_network', "Check your internet connection and try again."));
+            return;
+        }
+
+        // Definitely a new account -> proceed to Phase 3 OTP verification
         requestedPhoneNumber = formatted;
         goToPhase(3);
     } catch (e) {
@@ -1638,35 +1663,71 @@ function initEventListeners() {
     // Back navigation
     if (backBtn) backBtn.addEventListener('click', handleBackNavigation);
 
-    // Phase 1
-    if (phase1ContinueBtn) {
-        phase1ContinueBtn.addEventListener('click', async () => {
-            authIntent = "passenger";
-            const remembered = getRememberedAccount('passenger');
-            if (remembered && remembered.phone) {
-                // If there's an already active user session matching this account, restore it
-                if (auth.currentUser && auth.currentUser.uid === remembered.uid) {
-                    try {
-                        const snap = await getDoc(doc(db, "users", remembered.uid));
-                        if (snap.exists()) {
-                            routeToHome(snap.data());
-                            return;
-                        }
-                    } catch (e) {}
-                }
-                phoneInput.value = remembered.phone.replace(/^\+91/, "");
-                goToPhase(2);
-                await handlePhoneInputEvaluation();
-                showPhase2Notice(t('auth.welcome_back_user', 'Welcome back, {name}! Enter your password to continue.').replace('{name}', remembered.name));
-                if (loginPasswordInput) {
-                    setTimeout(() => loginPasswordInput.focus(), 100);
-                }
-            } else {
+    async function continueWithRememberedAccount(intent) {
+        authIntent = intent;
+        const remembered = getRememberedAccount(intent);
+        if (remembered && remembered.phone) {
+            // If there's an already active user session matching this account, restore it immediately
+            if (auth.currentUser && auth.currentUser.uid === remembered.uid) {
+                try {
+                    const snap = await getDoc(doc(db, "users", remembered.uid));
+                    if (snap.exists()) {
+                        routeToHome(snap.data());
+                        return;
+                    }
+                } catch (e) {}
+            }
+            const nationalDigits = String(remembered.phone).replace(/\D/g, "").slice(-10);
+            const formatted = formatPhone(nationalDigits);
+            if (!formatted) {
                 phoneInput.value = "";
                 existingAccountData = null;
                 goToPhase(2);
+                return;
             }
-        });
+            phoneInput.value = nationalDigits;
+            if (loginPasswordInput) loginPasswordInput.value = "";
+            verifiedPhoneNumber = null;
+            otpVerificationToken = null;
+            otpSessionId = null;
+            clearActiveOtpSession();
+            clearResendTimer();
+
+            // Pre-seed existingAccountData immediately so the password field shows instantly with 0ms wait
+            existingAccountData = {
+                exists: true,
+                role: remembered.role || intent,
+                name: remembered.name || null,
+                email: remembered.email || null,
+                confirmed: true,
+                fromRemembered: true,
+            };
+            goToPhase(2);
+            if (loginPasswordInput) {
+                setTimeout(() => loginPasswordInput.focus(), 60);
+            }
+
+            // Refresh exact email/role silently in the background without ever hiding the password box on transient errors
+            checkPhoneAccount(formatted).then((fresh) => {
+                if (phoneInput.value.replace(/\D/g, "") !== nationalDigits) return;
+                if (fresh && fresh.confirmed && fresh.exists) {
+                    existingAccountData = {
+                        ...existingAccountData,
+                        ...fresh,
+                        fromRemembered: true,
+                    };
+                }
+            }).catch(() => {});
+        } else {
+            phoneInput.value = "";
+            existingAccountData = null;
+            goToPhase(2);
+        }
+    }
+
+    // Phase 1
+    if (phase1ContinueBtn) {
+        phase1ContinueBtn.addEventListener('click', () => continueWithRememberedAccount("passenger"));
     }
 
     if (phase1SwitchPassengerBtn) {
@@ -1682,33 +1743,7 @@ function initEventListeners() {
     }
 
     if (phase1DriverSignupBtn) {
-        phase1DriverSignupBtn.addEventListener('click', async () => {
-            authIntent = "driver";
-            const remembered = getRememberedAccount('driver');
-            if (remembered && remembered.phone) {
-                // If there's an already active user session matching this account, restore it
-                if (auth.currentUser && auth.currentUser.uid === remembered.uid) {
-                    try {
-                        const snap = await getDoc(doc(db, "users", remembered.uid));
-                        if (snap.exists()) {
-                            routeToHome(snap.data());
-                            return;
-                        }
-                    } catch (e) {}
-                }
-                phoneInput.value = remembered.phone.replace(/^\+91/, "");
-                goToPhase(2);
-                await handlePhoneInputEvaluation();
-                showPhase2Notice(t('auth.welcome_back_user', 'Welcome back, {name}! Enter your password to continue.').replace('{name}', remembered.name));
-                if (loginPasswordInput) {
-                    setTimeout(() => loginPasswordInput.focus(), 100);
-                }
-            } else {
-                phoneInput.value = "";
-                existingAccountData = null;
-                goToPhase(2);
-            }
-        });
+        phase1DriverSignupBtn.addEventListener('click', () => continueWithRememberedAccount("driver"));
     }
 
     if (phase1SwitchDriverBtn) {
