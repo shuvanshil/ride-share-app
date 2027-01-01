@@ -344,119 +344,54 @@ def _send_payment_notification(
     now = get_ist_now()
     if status == "submitted":
         title = "Payment Under Review"
-        body = f"We received your payment proof of ₹{int(amount)}. Our team will verify it shortly."
+        body = f"We received your service fee payment proof of ₹{amount:g}. Our team will verify it shortly."
         notif_type = "payment_submitted"
     elif status in ("approved", "verified"):
         title = "Payment Verified"
-        body = f"Your weekly payment of ₹{int(amount)} has been confirmed. You're all set!"
+        body = f"Your service fee payment of ₹{amount:g} has been confirmed. You're all set!"
         notif_type = "payment_verified"
     elif status == "declined":
         title = "Payment Declined"
         decline_msg = f": {reason}" if reason else "."
-        body = f"Your payment could not be verified{decline_msg} Please make the payment again."
+        body = f"Your payment could not be verified{decline_msg} Please submit your payment again."
         notif_type = "payment_declined"
     elif status in ("due", "payment_due"):
-        title = "Weekly Platform Fee Due"
-        body = f"Your weekly platform fee of ₹{int(amount)} is due. Please pay to keep receiving rides."
+        title = "Service Fee Due"
+        body = f"Your daily service fee balance of ₹{amount:g} is due. Please pay to keep receiving rides."
         notif_type = "payment_due"
     elif status == "action_required":
         title = "Payment Action Required"
-        body = f"Action is required on your platform fee of ₹{int(amount)}. Please update your payment."
+        body = f"Action is required on your service fee of ₹{amount:g}. Please update your payment."
         notif_type = "payment_action_required"
     else:
         return
 
     dest_url = f"{APP_BASE_URL}/driver-payments"
     tag = f"liphtup-payment-{driver_id}"
-    channel_id = "liphtup_wallet_channel"
 
-    # 1. In-App Notification (Firestore)
     try:
-        notif_ref = db.collection("users").document(driver_id).collection("inAppNotifications").document()
-        notif_ref.set({
-            "title": title,
-            "body": body,
-            "type": notif_type,
-            "url": dest_url,
-            "read": False,
-            "createdAt": now,
-            "amount": amount,
-            "status": status,
-            "reason": reason,
-        })
-    except Exception as exc:
-        logger.warning("Failed to save in-app notification for driver %s: %s", driver_id, exc)
+        from ..core.notifications import CHANNEL_WALLET, send_user_notification
 
-    # 2. Push Notification (FCM)
-    try:
-        driver_doc = db.collection("users").document(driver_id).get()
-        if driver_doc.exists:
-            driver_data = driver_doc.to_dict() or {}
-            tokens = set()
-            if driver_data.get("fcmToken"):
-                tokens.add(str(driver_data["fcmToken"]).strip())
-            if driver_data.get("pushToken"):
-                tokens.add(str(driver_data["pushToken"]).strip())
-            for token in driver_data.get("pushTokens") or []:
-                if isinstance(token, str) and token.strip():
-                    tokens.add(token.strip())
-            for detail in driver_data.get("pushTokenDetails") or []:
-                if isinstance(detail, dict) and detail.get("token"):
-                    tokens.add(str(detail["token"]).strip())
-
-            valid_tokens = [t for t in tokens if t]
-            if valid_tokens:
-                app = get_admin_app()
-                messaging = get_messaging()
-                for tok in valid_tokens[:5]:
-                    android_cfg = None
-                    if hasattr(messaging, "AndroidConfig") and hasattr(messaging, "AndroidNotification"):
-                        android_cfg = messaging.AndroidConfig(
-                            priority="high",
-                            notification=messaging.AndroidNotification(
-                                title=title,
-                                body=body,
-                                sound="default",
-                                channel_id=channel_id,
-                                priority="high",
-                                default_vibrate_timings=True,
-                                tag=tag,
-                            ),
-                        )
-                    webpush_cfg = None
-                    if hasattr(messaging, "WebpushConfig") and hasattr(messaging, "WebpushNotification") and hasattr(messaging, "WebpushFCMOptions"):
-                        webpush_cfg = messaging.WebpushConfig(
-                            headers={"Urgency": "high"},
-                            fcm_options=messaging.WebpushFCMOptions(link=dest_url),
-                            notification=messaging.WebpushNotification(
-                                title=title,
-                                body=body,
-                                icon=f"{APP_BASE_URL}/assets/icons/liphtup-icon-192.png",
-                                tag=tag,
-                            ),
-                        )
-                    msg_kwargs = {
-                        "notification": messaging.Notification(title=title, body=body),
-                        "data": {
-                            "type": notif_type,
-                            "title": title,
-                            "body": body,
-                            "url": dest_url,
-                            "channel_id": channel_id,
-                            "tag": tag,
-                            "amount": str(amount),
-                            "click_action": "FLUTTER_NOTIFICATION_CLICK",
-                        },
-                        "token": tok,
-                    }
-                    if android_cfg:
-                        msg_kwargs["android"] = android_cfg
-                    if webpush_cfg:
-                        msg_kwargs["webpush"] = webpush_cfg
-                    message = messaging.Message(**msg_kwargs)
-                    messaging.send(message, app=app)
+        send_user_notification(
+            db=db,
+            user_id=driver_id,
+            event_type=notif_type,
+            title=title,
+            body=body,
+            url=dest_url,
+            channel_id=CHANNEL_WALLET,
+            tag=tag,
+            extra_data={
+                "type": notif_type,
+                "amount": str(amount),
+                "status": str(status),
+                "reason": str(reason or ""),
+            },
+            fallback_inapp=True,
+            is_driver=True,
+        )
     except Exception as exc:
-        logger.warning("Failed to send push notification for driver %s: %s", driver_id, exc)
+        logger.warning("Failed to dispatch payment notification for driver %s: %s", driver_id, exc)
 
 
 
@@ -1067,7 +1002,7 @@ def admin_record_manual_payment(
 
         # Notify driver of the recorded offline/manual payment receipt
         try:
-            _notify_driver_payment_event(
+            _send_payment_notification(
                 db=db,
                 driver_id=driver_uid,
                 status="approved",

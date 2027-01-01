@@ -267,8 +267,11 @@ public class PushNotificationService extends FirebaseMessagingService {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        boolean isRideRequestChannel = CHANNEL_RIDE_REQUESTS.equals(channelId);
         Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-        long[] vibrationPattern = new long[]{0, 500, 250, 500, 250, 500};
+        long[] vibrationPattern = isRideRequestChannel
+                ? new long[]{0, 500, 250, 500, 250, 500}
+                : new long[]{0, 250, 150, 250};
 
         NotificationCompat.Builder notificationBuilder =
                 new NotificationCompat.Builder(this, channelId)
@@ -278,8 +281,8 @@ public class PushNotificationService extends FirebaseMessagingService {
                         .setContentText(body)
                         .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                         .setAutoCancel(true)
-                        .setPriority(NotificationCompat.PRIORITY_MAX)
-                        .setCategory(NotificationCompat.CATEGORY_CALL)
+                        .setPriority(isRideRequestChannel ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(isRideRequestChannel ? NotificationCompat.CATEGORY_CALL : NotificationCompat.CATEGORY_MESSAGE)
                         .setSound(soundUri)
                         .setVibrate(vibrationPattern)
                         .setDefaults(Notification.DEFAULT_ALL)
@@ -302,13 +305,18 @@ public class PushNotificationService extends FirebaseMessagingService {
             if (manager == null) return;
 
             Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            AudioAttributes audioAttributes = new AudioAttributes.Builder()
+            AudioAttributes ringtoneAudioAttributes = new AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                     .build();
-            long[] vibrationPattern = new long[]{0, 500, 250, 500, 250, 500};
+            AudioAttributes standardAudioAttributes = new AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .build();
+            long[] rideVibrationPattern = new long[]{0, 500, 250, 500, 250, 500};
+            long[] standardVibrationPattern = new long[]{0, 250, 150, 250};
 
-            // 1. Ride requests channel
+            // 1. Ride requests channel (high-urgency ringtone + call category)
             if (manager.getNotificationChannel(CHANNEL_RIDE_REQUESTS) == null) {
                 NotificationChannel channel = new NotificationChannel(
                         CHANNEL_RIDE_REQUESTS,
@@ -318,59 +326,59 @@ public class PushNotificationService extends FirebaseMessagingService {
                 channel.setDescription("Critical notifications for incoming rides and status updates");
                 channel.enableLights(true);
                 channel.enableVibration(true);
-                channel.setVibrationPattern(vibrationPattern);
-                channel.setSound(soundUri, audioAttributes);
+                channel.setVibrationPattern(rideVibrationPattern);
+                channel.setSound(soundUri, ringtoneAudioAttributes);
                 channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 channel.setShowBadge(true);
                 manager.createNotificationChannel(channel);
             }
 
-            // 2. Wallet channel
+            // 2. Wallet channel (standard notification audio)
             if (manager.getNotificationChannel(CHANNEL_WALLET) == null) {
                 NotificationChannel channel = new NotificationChannel(
                         CHANNEL_WALLET,
                         "Wallet & Payments",
-                        NotificationManager.IMPORTANCE_HIGH
+                        NotificationManager.IMPORTANCE_DEFAULT
                 );
                 channel.setDescription("Platform fee dues, payment verification, and wallet credits");
                 channel.enableLights(true);
                 channel.enableVibration(true);
-                channel.setVibrationPattern(vibrationPattern);
-                channel.setSound(soundUri, audioAttributes);
+                channel.setVibrationPattern(standardVibrationPattern);
+                channel.setSound(soundUri, standardAudioAttributes);
                 channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 channel.setShowBadge(true);
                 manager.createNotificationChannel(channel);
             }
 
-            // 3. Driver channel
+            // 3. Driver channel (standard notification audio)
             if (manager.getNotificationChannel(CHANNEL_DRIVER) == null) {
                 NotificationChannel channel = new NotificationChannel(
                         CHANNEL_DRIVER,
                         "Driver Updates",
-                        NotificationManager.IMPORTANCE_HIGH
+                        NotificationManager.IMPORTANCE_DEFAULT
                 );
                 channel.setDescription("Driver onboarding, document approval, and operational updates");
                 channel.enableLights(true);
                 channel.enableVibration(true);
-                channel.setVibrationPattern(vibrationPattern);
-                channel.setSound(soundUri, audioAttributes);
+                channel.setVibrationPattern(standardVibrationPattern);
+                channel.setSound(soundUri, standardAudioAttributes);
                 channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 channel.setShowBadge(true);
                 manager.createNotificationChannel(channel);
             }
 
-            // 4. Default channel
+            // 4. Default channel (standard notification audio)
             if (manager.getNotificationChannel(CHANNEL_DEFAULT) == null) {
                 NotificationChannel channel = new NotificationChannel(
                         CHANNEL_DEFAULT,
                         "LiphtUp Notifications",
-                        NotificationManager.IMPORTANCE_HIGH
+                        NotificationManager.IMPORTANCE_DEFAULT
                 );
                 channel.setDescription("General system notices and passenger booking alerts");
                 channel.enableLights(true);
                 channel.enableVibration(true);
-                channel.setVibrationPattern(vibrationPattern);
-                channel.setSound(soundUri, audioAttributes);
+                channel.setVibrationPattern(standardVibrationPattern);
+                channel.setSound(soundUri, standardAudioAttributes);
                 channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 channel.setShowBadge(true);
                 manager.createNotificationChannel(channel);
@@ -382,6 +390,15 @@ public class PushNotificationService extends FirebaseMessagingService {
     public void onNewToken(@NonNull String token) {
         super.onNewToken(token);
         Log.d(TAG, "Refreshed token: " + token);
+        // Persist rotated token so the WebView syncs it on next boot even if app was backgrounded/killed
+        try {
+            getSharedPreferences("liphtup_prefs", MODE_PRIVATE)
+                    .edit()
+                    .putString("pending_fcm_token", token)
+                    .apply();
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not persist refreshed token", t);
+        }
         try {
             PushNotificationsPlugin.onNewToken(token);
         } catch (Throwable t) {

@@ -488,10 +488,12 @@ def send_user_notification(
         if presence_doc.exists:
             tokens.extend(collect_tokens(presence_doc.to_dict() or {}))
 
-    if not tokens:
-        u_doc = db.collection("users").document(clean_uid).get()
-        if u_doc.exists:
-            tokens.extend(collect_tokens(u_doc.to_dict() or {}))
+    # Always merge tokens from users/{uid} so freshly registered tokens aren't shadowed by stale presence tokens
+    u_doc = db.collection("users").document(clean_uid).get()
+    if u_doc.exists:
+        tokens.extend(collect_tokens(u_doc.to_dict() or {}))
+
+    tokens = list(dict.fromkeys(tokens))
 
     if not tokens:
         return {"ok": True, "sent": 0, "status": "inapp_only_no_push_tokens"}

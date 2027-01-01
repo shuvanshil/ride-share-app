@@ -272,15 +272,23 @@
                     }
 
                     return new Promise(function (resolve, reject) {
+                        var settled = false;
+                        // Start the registration timeout only AFTER the permission prompt has resolved
+                        // so taking time to tap "Allow" never causes a premature timeout.
                         var timeoutTimer = setTimeout(function () {
+                            if (settled) return;
+                            settled = true;
                             console.warn('[native-bridge] push registration timed out (non-fatal)');
                             resolve(null);
-                        }, 4500);
+                        }, 15000);
 
                         Push.removeAllListeners();
 
                         Push.addListener('pushNotificationReceived', function (notification) {
                             console.log('[native-bridge] push received:', notification);
+                            try {
+                                window.dispatchEvent(new CustomEvent('liphtup-native-push', { detail: notification }));
+                            } catch (e) {}
                         });
                         Push.addListener('pushNotificationActionPerformed', function (notification) {
                             console.log('[native-bridge] push action:', notification);
@@ -303,12 +311,19 @@
                         });
 
                         Push.addListener('registration', function (token) {
+                            if (settled) return;
+                            settled = true;
                             clearTimeout(timeoutTimer);
                             console.log('[native-bridge] push registered:', token.value);
+                            if (window.LiphtUpNativeStatus && typeof window.LiphtUpNativeStatus.clearPendingPushToken === 'function') {
+                                try { window.LiphtUpNativeStatus.clearPendingPushToken(); } catch (e) {}
+                            }
                             resolve(token.value);
                         });
 
                         Push.addListener('registrationError', function (error) {
+                            if (settled) return;
+                            settled = true;
                             clearTimeout(timeoutTimer);
                             console.error('[native-bridge] push error:', error.error);
                             reject(new Error(error.error));
@@ -318,9 +333,12 @@
                         try {
                             Push.register();
                         } catch (e) {
-                            clearTimeout(timeoutTimer);
-                            console.error('[native-bridge] push.register exception:', e);
-                            reject(e);
+                            if (!settled) {
+                                settled = true;
+                                clearTimeout(timeoutTimer);
+                                console.error('[native-bridge] push.register exception:', e);
+                                reject(e);
+                            }
                         }
                     });
                 });
@@ -331,9 +349,9 @@
         if (Plugins.PushNotifications && Plugins.PushNotifications.createChannel) {
             var channels = [
                 { id: 'ride_requests', name: 'Ride Requests & Alerts', importance: 5 },
-                { id: 'liphtup_wallet_channel', name: 'Wallet & Credits', importance: 5 },
-                { id: 'liphtup_driver_channel', name: 'Driver Updates', importance: 5 },
-                { id: 'default', name: 'LiphtUp Notifications', importance: 5 }
+                { id: 'liphtup_wallet_channel', name: 'Wallet & Payments', importance: 3 },
+                { id: 'liphtup_driver_channel', name: 'Driver Updates', importance: 3 },
+                { id: 'default', name: 'LiphtUp Notifications', importance: 3 }
             ];
             channels.forEach(function(ch) {
                 Plugins.PushNotifications.createChannel({

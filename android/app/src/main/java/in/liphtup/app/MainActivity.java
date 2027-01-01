@@ -172,6 +172,25 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
+            public String consumePendingPushToken() {
+                android.content.SharedPreferences prefs = getSharedPreferences("liphtup_prefs", MODE_PRIVATE);
+                String tok = prefs.getString("pending_fcm_token", "");
+                if (tok != null && !tok.isEmpty()) {
+                    prefs.edit().remove("pending_fcm_token").apply();
+                    return tok;
+                }
+                return "";
+            }
+
+            @JavascriptInterface
+            public void clearPendingPushToken() {
+                getSharedPreferences("liphtup_prefs", MODE_PRIVATE)
+                        .edit()
+                        .remove("pending_fcm_token")
+                        .apply();
+            }
+
+            @JavascriptInterface
             public void startDriverTracking(String configJson) {
                 try {
                     org.json.JSONObject config = new org.json.JSONObject(configJson != null ? configJson : "{}");

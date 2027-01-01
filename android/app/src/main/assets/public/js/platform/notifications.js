@@ -506,7 +506,7 @@ export async function registerForPush({ allowPrompt = true } = {}) {
         try {
             const token = await Promise.race([
                 window.LiphtUpNative.registerPushNotifications(),
-                new Promise((_, reject) => setTimeout(() => reject(new Error("native-timeout")), 10000))
+                new Promise((_, reject) => setTimeout(() => reject(new Error("native-timeout")), 25000))
             ]);
             return { ok: !!token, token };
         } catch (error) {
@@ -659,6 +659,25 @@ export function initUserNotificationInbox() {
         });
     }
 
+    // Native foreground push bridge (so Android foreground pushes show the in-app banner & chime)
+    window.addEventListener("liphtup-native-push", (event) => {
+        const notif = event?.detail || {};
+        const data = notif.data || {};
+        const msgType = String(data.type || "").toUpperCase();
+        if (msgType === "RIDE_CANCELLED" && !(data.wasAccepted === "true" || data.showAlert === "true")) {
+            return;
+        }
+        presentAndAckNotification({
+            id: data.notificationId || "",
+            broadcastId: data.broadcastId || "",
+            eventId: data.eventId || notif.id || "",
+            title: notif.title || data.title || "LiphtUp Alert",
+            body: notif.body || data.body || "",
+            deepLink: data.url || "/",
+            tag: data.tag || "",
+        }, { skipSystemNotification: true });
+    });
+
     window.addEventListener("online", () => {
         checkPendingNotifications();
         if (auth.currentUser) {
@@ -687,6 +706,16 @@ export function initUserNotificationInbox() {
 
         attachForegroundMessagingListener();
         checkPendingNotifications();
+
+        // Sync any FCM token that rotated in the background while the WebView was closed
+        if (isNative() && window.LiphtUpNativeStatus && typeof window.LiphtUpNativeStatus.consumePendingPushToken === "function") {
+            try {
+                const pendingToken = window.LiphtUpNativeStatus.consumePendingPushToken();
+                if (pendingToken && pendingToken.length > 0) {
+                    sendTokenToBackend(pendingToken).catch(() => {});
+                }
+            } catch {}
+        }
 
         // Register push token immediately if permission is already granted or native
         registerForPush({ allowPrompt: true }).then((res) => {

@@ -178,31 +178,26 @@ def test_payment_notifications_deep_links_and_channels():
     mock_inapp_ref = MagicMock()
     mock_db.collection.return_value.document.return_value.collection.return_value.document.return_value = mock_inapp_ref
 
-    mock_messaging = MagicMock()
-    mock_app = MagicMock()
-
-    with patch("api.routers.driver_payments.get_messaging", return_value=mock_messaging), \
-         patch("api.routers.driver_payments.get_admin_app", return_value=mock_app):
-        # 1. Weekly payment due
+    with patch("api.core.notifications.send_user_notification") as mock_send:
+        # 1. Service fee due
         _send_payment_notification(mock_db, "drv_99", "due", 140)
-        assert mock_messaging.send.called
-        msg = mock_messaging.Message.call_args[1]
-        assert msg["data"]["channel_id"] == "liphtup_wallet_channel"
-        assert "/driver-payments" in msg["data"]["url"]
-        assert msg["data"]["type"] == "payment_due"
-        assert mock_messaging.AndroidNotification.call_args[1]["channel_id"] == "liphtup_wallet_channel"
-        assert mock_messaging.WebpushFCMOptions.call_args[1]["link"].endswith("/driver-payments")
+        assert mock_send.called
+        kw1 = mock_send.call_args[1]
+        assert kw1["channel_id"] == "liphtup_wallet_channel"
+        assert "/driver-payments" in kw1["url"]
+        assert kw1["event_type"] == "payment_due"
+        assert kw1["is_driver"] is True
 
         # 2. Action required
         _send_payment_notification(mock_db, "drv_99", "action_required", 140)
-        msg2 = mock_messaging.Message.call_args[1]
-        assert msg2["data"]["type"] == "payment_action_required"
-        assert "/driver-payments" in msg2["data"]["url"]
+        kw2 = mock_send.call_args[1]
+        assert kw2["event_type"] == "payment_action_required"
+        assert "/driver-payments" in kw2["url"]
 
         # 3. Verified
         _send_payment_notification(mock_db, "drv_99", "verified", 140)
-        msg3 = mock_messaging.Message.call_args[1]
-        assert msg3["data"]["type"] == "payment_verified"
+        kw3 = mock_send.call_args[1]
+        assert kw3["event_type"] == "payment_verified"
 
 
 def test_cleanup_invalid_tokens_preserves_valid_fcm_and_cleans_details():
