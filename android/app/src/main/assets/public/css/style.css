@@ -2598,6 +2598,12 @@ select.gy-input:focus {
     max-width: 360px;
 }
 
+.wizard-subtitle.text-start {
+    margin-left: 0;
+    margin-right: 0;
+    max-width: none;
+}
+
 .gy-btn-wizard-primary {
     position: relative;
     width: 100%;
