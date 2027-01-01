@@ -3639,6 +3639,40 @@ def get_pending_user_notifications(
         except Exception:
             pass
 
+        # Also surface unread fallback notifications stored in users/{uid}/inAppNotifications
+        try:
+            inapp_snaps = (
+                db.collection("users")
+                .document(uid)
+                .collection("inAppNotifications")
+                .where("read", "==", False)
+                .limit(25)
+                .get()
+            )
+            for snap in inapp_snaps:
+                data = snap.to_dict() or {}
+                if data.get("delivered") is True or data.get("read") is True:
+                    continue
+                nid = snap.id
+                if nid in seen_ids:
+                    continue
+                seen_ids.add(nid)
+                created_raw = data.get("createdAt")
+                created_str = created_raw.isoformat() if hasattr(created_raw, "isoformat") else str(created_raw or "")
+                items.append({
+                    "id": nid,
+                    "source": "in_app",
+                    "broadcastId": data.get("broadcastId") or "",
+                    "title": data.get("title") or "LiphtUp Notification",
+                    "body": data.get("body") or "",
+                    "category": data.get("type") or "general",
+                    "deepLink": data.get("url") or "/",
+                    "channelId": data.get("channelId") or "default",
+                    "createdAt": created_str,
+                })
+        except Exception:
+            pass
+
         items.sort(key=lambda x: str(x.get("createdAt") or ""))
         return {"ok": True, "notifications": items[:15]}
     except Exception as exc:  # noqa: BLE001
@@ -3676,6 +3710,19 @@ def acknowledge_user_notifications(
                 n_ref = db.collection("userNotifications").document(nid)
                 n_snap = n_ref.get()
                 if not n_snap.exists:
+                    # Also check per-user fallback subcollection users/{uid}/inAppNotifications
+                    inapp_ref = db.collection("users").document(uid).collection("inAppNotifications").document(nid)
+                    inapp_snap = inapp_ref.get()
+                    if inapp_snap.exists:
+                        inapp_update: dict[str, Any] = {
+                            "delivered": True,
+                            "deliveredAt": now_iso,
+                        }
+                        if body.markRead:
+                            inapp_update["read"] = True
+                            inapp_update["readAt"] = now_iso
+                        inapp_ref.set(inapp_update, merge=True)
+                        acked_count += 1
                     continue
                 n_data = n_snap.to_dict() or {}
                 if str(n_data.get("userId") or "").strip() != uid:
@@ -4071,9 +4118,14 @@ def cancel_passenger_ride(
                     _send_driver_push_notification(
                         db,
                         t_driver_id,
-                        "Ride Cancelled",
-                        "The passenger has cancelled this ride request.",
-                        {"type": "RIDE_CANCELLED", "rideId": clean_ride_id},
+                        "Ride Cancelled by Passenger",
+                        "The passenger has cancelled this accepted ride. You are now free to take new requests.",
+                        {
+                            "type": "RIDE_CANCELLED",
+                            "rideId": clean_ride_id,
+                            "wasAccepted": "true",
+                            "showAlert": "true",
+                        },
                     )
                 except Exception:
                     pass

@@ -76,10 +76,17 @@ public class PushNotificationService extends FirebaseMessagingService {
         String msgType = dataMap != null ? dataMap.get("type") : null;
         String rideId = dataMap != null ? dataMap.get("rideId") : null;
 
-        // If this is a ride cancellation event, cancel existing notifications for this ride immediately
+        // If this is a ride cancellation event, cancel existing offer notifications for this ride immediately.
+        // Only suppress the replacement alert when the ride was NOT yet accepted (e.g. pending offer withdrawn).
         if ("ride_cancelled".equalsIgnoreCase(msgType) || "RIDE_CANCELLED".equalsIgnoreCase(msgType)) {
             cancelRideNotification(rideId, dataMap != null ? dataMap.get("tag") : null);
-            return;
+            boolean shouldShowAlert = dataMap != null && (
+                    "true".equalsIgnoreCase(dataMap.get("wasAccepted"))
+                    || "true".equalsIgnoreCase(dataMap.get("showAlert"))
+            );
+            if (!shouldShowAlert) {
+                return;
+            }
         }
 
         // 2. Role-based filtering: Suppress any driver ride request notifications unless active user is logged in as a driver
@@ -100,7 +107,6 @@ public class PushNotificationService extends FirebaseMessagingService {
                 "ride_request".equalsIgnoreCase(msgType)
                 || "NEW_PASSENGER_AVAILABLE".equalsIgnoreCase(msgType)
                 || "ride_dispatch".equalsIgnoreCase(msgType)
-                || "pending_driver_available".equalsIgnoreCase(msgType)
                 || (rawUrl != null && rawUrl.contains("/driver-service"))
                 || (rawTitle != null && (rawTitle.toLowerCase().contains("ride request") || rawTitle.toLowerCase().contains("new passenger")))
         );

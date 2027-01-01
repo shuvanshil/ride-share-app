@@ -1065,6 +1065,18 @@ def admin_record_manual_payment(
             },
         )
 
+        # Notify driver of the recorded offline/manual payment receipt
+        try:
+            _notify_driver_payment_event(
+                db=db,
+                driver_id=driver_uid,
+                status="approved",
+                amount=amount_inr,
+                reason=None,
+            )
+        except Exception as notif_err:
+            logger.warning("Failed to notify driver %s of manual payment: %s", driver_uid, notif_err)
+
         response_payload = {
             "ok": True,
             "message": f"Manual offline payment of ₹{amount_inr:.2f} recorded and allocated successfully.",

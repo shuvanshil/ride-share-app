@@ -11,7 +11,7 @@ firebase.initializeApp({
 });
 
 const messaging = firebase.messaging();
-const CACHE_VERSION = "liphtup-v2.9.0-20261230";
+const CACHE_VERSION = "liphtup-v2.9.1-20270101";
 const ROLE_CACHE_NAME = "liphtup-user-role-cache";
 const IS_CAPACITOR_LOCAL_ORIGIN = self.location.protocol === "https:" && self.location.hostname === "localhost";
 const BASE_URL = new URL("./", self.location.href);
@@ -280,7 +280,6 @@ async function showRideNotification(payload = {}) {
         || data.type === "ride_offer"
         || data.type === "NEW_PASSENGER_AVAILABLE"
         || data.type === "ride_dispatch"
-        || data.type === "pending_driver_available"
         || data.type === "share_ride"
         || data.type === "share_addon"
         || (targetUrl && targetUrl.includes("/driver-service"))
@@ -309,7 +308,10 @@ async function showRideNotification(payload = {}) {
                 client.postMessage({ type: "RIDE_CANCELLED", rideId: rId, ...data });
             });
         } catch (e) {}
-        return;
+        const shouldShowAlert = data.wasAccepted === "true" || data.wasAccepted === true || data.showAlert === "true" || data.showAlert === true;
+        if (!shouldShowAlert) {
+            return;
+        }
     }
 
     if (isAdminBroadcast) {

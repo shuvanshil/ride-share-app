@@ -2347,24 +2347,57 @@ def update_driver(
         db.collection("driverMapPresence").document(uid).set(map_presence_update, merge=True)
 
     write_audit_log(admin_user, f"driver.{body.action}", "driver", uid, before, updates, body.notes)
-    if body.action == "approve":
+    _driver_status_notifs = {
+        "approve": (
+            "driver_approved",
+            "Registration Approved! 🎉",
+            "Congratulations! Your driver account has been approved. You can now go online and start accepting trips.",
+        ),
+        "reject": (
+            "driver_rejected",
+            "Application Not Approved",
+            f"Your driver application could not be approved: {updates.get('rejectionReason') or 'Application requirements were not met.'}",
+        ),
+        "suspend": (
+            "driver_suspended",
+            "Account Temporarily Suspended",
+            f"Your driver account has been temporarily suspended.{(' Reason: ' + str(updates.get('suspensionReason'))) if updates.get('suspensionReason') else ' Please contact support for details.'}",
+        ),
+        "block": (
+            "driver_blocked",
+            "Account Blocked",
+            f"Your driver account has been blocked.{(' Reason: ' + str(updates.get('blockingReason'))) if updates.get('blockingReason') else ' Please contact support for details.'}",
+        ),
+        "unsuspend": (
+            "driver_unsuspended",
+            "Account Reinstated",
+            "Your driver account suspension has been lifted. You can now go online and accept rides again.",
+        ),
+        "unblock": (
+            "driver_unblocked",
+            "Account Unblocked",
+            "Your driver account has been unblocked. You can now go online and accept rides again.",
+        ),
+    }
+    if body.action in _driver_status_notifs:
+        ev_type, n_title, n_body = _driver_status_notifs[body.action]
         try:
             app_url = (get_env("PUBLIC_APP_URL") or get_env("APP_BASE_URL") or "https://liphtup.in").rstrip("/")
             send_user_notification(
                 db=db,
                 user_id=uid,
-                event_type="driver_approved",
-                title="Registration Approved! 🎉",
-                body="Congratulations! Your driver account has been approved. You can now go online and start accepting trips.",
+                event_type=ev_type,
+                title=n_title,
+                body=n_body,
                 url=f"{app_url}/driver.html",
                 channel_id=CHANNEL_DEFAULT,
-                tag=f"driver-approved-{uid}",
-                extra_data={"type": "driver_approved", "driverId": uid},
+                tag=f"driver-status-{body.action}-{uid}",
+                extra_data={"type": ev_type, "driverId": uid},
                 fallback_inapp=True,
                 is_driver=True,
             )
         except Exception as push_err:
-            logger.warning("Failed to dispatch driver approval push notification to %s: %s", uid, push_err)
+            logger.warning("Failed to dispatch driver %s push notification to %s: %s", body.action, uid, push_err)
     return {"ok": True, "driver": _sanitize_driver(_doc_dict(ref.get()))}
 
 
