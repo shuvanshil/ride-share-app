@@ -41,92 +41,30 @@ class ApplyCouponRequest(BaseModel):
 def _send_driver_coupon_push(driver_id: str, ride_id: str, discount_inr: float, remaining_fare_inr: float):
     """Dispatches background push and in-app telemetry alert to driver after coupon application commits."""
     try:
-        app = get_admin_app()
-        db = fb_firestore.client(app)
-        tokens = set()
+        from ..core.notifications import CHANNEL_WALLET, send_user_notification
 
-        presence_snap = db.collection("driverPresence").document(driver_id).get()
-        if presence_snap.exists:
-            driver_data = presence_snap.to_dict() or {}
-            tokens.update(driver_data.get("pushTokens") or [])
-            for detail in driver_data.get("pushTokenDetails") or []:
-                tok = (detail or {}).get("token") if isinstance(detail, dict) else None
-                if tok and isinstance(tok, str):
-                    tokens.add(tok.strip())
-
-        user_snap = db.collection("users").document(driver_id).get()
-        if user_snap.exists:
-            u_data = user_snap.to_dict() or {}
-            tokens.update(u_data.get("pushTokens") or [])
-            for detail in u_data.get("pushTokenDetails") or []:
-                tok = (detail or {}).get("token") if isinstance(detail, dict) else None
-                if tok and isinstance(tok, str):
-                    tokens.add(tok.strip())
-            if u_data.get("fcmToken"):
-                tokens.add(str(u_data.get("fcmToken")).strip())
-
+        db = get_firestore()
         title = "Ride Fare Updated"
         body_text = f"Coupon applied! ₹{discount_inr:g} platform subsidy credited to your wallet. Remaining cash to collect: ₹{remaining_fare_inr:g}."
         notification_url = f"{APP_BASE_URL}/driver-service?rideId={ride_id}&from=coupon_push"
-        data_payload = {
-            "type": "COUPON_FARE_ADJUSTMENT",
-            "rideId": ride_id,
-            "title": title,
-            "body": body_text,
-            "discountAmount": str(discount_inr),
-            "remainingFare": str(remaining_fare_inr),
-            "url": notification_url,
-        }
-
-        # 1. Save in-app notification document for driver
-        try:
-            db.collection("users").document(driver_id).collection("inAppNotifications").document().set({
-                "title": title,
-                "body": body_text,
-                "data": data_payload,
-                "read": False,
-                "createdAt": fb_firestore.SERVER_TIMESTAMP,
-            })
-        except Exception:
-            pass
-
-        unique_tokens = list(dict.fromkeys(t for t in tokens if t))[:100]
-        if not unique_tokens:
-            return
-
-        message = fb_messaging.MulticastMessage(
-            tokens=unique_tokens,
-            notification=fb_messaging.Notification(title=title, body=body_text),
-            data={**{k: str(v) for k, v in data_payload.items()}},
-            android=fb_messaging.AndroidConfig(
-                priority="high",
-                notification=fb_messaging.AndroidNotification(
-                    title=title,
-                    body=body_text,
-                    sound="default",
-                    channel_id="ride_requests",
-                ),
-            ),
-            apns=fb_messaging.ApnsConfig(
-                payload=fb_messaging.ApnsPayload(
-                    aps=fb_messaging.Aps(sound="default", badge=1)
-                )
-            ),
-            webpush=fb_messaging.WebpushConfig(
-                headers={"Urgency": "high", "TTL": "300"},
-                fcm_options=fb_messaging.WebpushFCMOptions(link=notification_url),
-                notification=fb_messaging.WebpushNotification(
-                    title=title,
-                    body=body_text,
-                    icon=f"{APP_BASE_URL}/assets/icons/liphtup-icon-192.png",
-                    badge=f"{APP_BASE_URL}/assets/icons/liphtup-icon-192.png",
-                    tag=f"coupon-pay-{ride_id}",
-                    renotify=True,
-                ),
-            ),
+        send_user_notification(
+            db=db,
+            user_id=driver_id,
+            event_type="COUPON_FARE_ADJUSTMENT",
+            title=title,
+            body=body_text,
+            url=notification_url,
+            channel_id=CHANNEL_WALLET,
+            tag=f"coupon-pay-{ride_id}",
+            extra_data={
+                "type": "COUPON_FARE_ADJUSTMENT",
+                "rideId": ride_id,
+                "discountAmount": str(discount_inr),
+                "remainingFare": str(remaining_fare_inr),
+            },
+            fallback_inapp=True,
+            is_driver=True,
         )
-        resp = fb_messaging.send_each_for_multicast(message, app=app)
-        print(f"[PUSH] Sent driver coupon subsidy push to {len(unique_tokens)} tokens (success: {resp.success_count}, failed: {resp.failure_count})")
     except Exception as exc:  # noqa: BLE001
         report_backend_failure(
             service="coupons",

@@ -1885,84 +1885,57 @@ function renderLifecycleState(status, rideData = currentRide) {
     const walletPaidPaise = Number(currentRide.walletPaidAmountPaise) || Math.round(parseFloat(currentRide.wallet_paid_amount || 0) * 100);
     const cashPaidPaise = Number(currentRide.cashPaidAmountPaise || 0);
     const couponApplied = currentRide.couponApplied;
-    const couponDiscountPaise = couponApplied 
-        ? (Number(couponApplied.discountPaise) || Math.round(parseFloat(couponApplied.discountAmount || 0) * 100)) 
-        : (Number(currentRide.couponDiscountAmountPaise) || 0);
+    const couponDiscountPaise = Number(
+        (couponApplied && couponApplied.discountPaise)
+        || currentRide.couponDiscountAmountPaise
+        || (couponApplied ? Math.round(parseFloat(couponApplied.discountAmount || 0) * 100) : 0)
+    );
 
-    const remainingFarePaise = (currentRide.remainingFarePaise !== undefined) 
-        ? Number(currentRide.remainingFarePaise) 
+    const remainingFarePaise = (currentRide.remainingFarePaise !== undefined && currentRide.remainingFarePaise !== null)
+        ? Number(currentRide.remainingFarePaise)
         : Math.max(0, totalFarePaise - (walletPaidPaise + cashPaidPaise + couponDiscountPaise));
 
     const totalFare = totalFarePaise / 100.0;
     const walletPaidAmount = walletPaidPaise / 100.0;
     const couponDiscountAmount = couponDiscountPaise / 100.0;
-    const remainingFare = remainingFarePaise / 100.0;
+    const remainingFare = Math.max(0, remainingFarePaise) / 100.0;
 
     let farePaymentCardHtml = "";
-    if (couponDiscountAmount > 0) {
-        if (remainingFare === 0) {
-            farePaymentCardHtml = `
-                <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <span style="color: #475569; font-size: 13px; font-weight: 600;">${t('services.original_fare', 'Original Trip Fare')}:</span>
-                        <span style="text-decoration: line-through; color: #94a3b8; font-size: 14px;">₹${totalFare.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div style="color: #0284c7; font-size: 14px; font-weight: 600; margin-bottom: 8px;">
-                        <i class="ti ti-ticket me-1"></i> ${t('wallet.coupon_subsidy_banner', { code: couponApplied?.code || 'Promo', amount: couponDiscountAmount.toLocaleString('en-IN') })}
-                    </div>
-                    <div style="font-size: 16px; font-weight: 700; color: #16a34a; padding-top: 6px; border-top: 1px dashed #e2e8f0;">
-                        ${t('wallet.new_fare_zero_platform', 'New fare to collect: ₹0 (Fully covered by platform)')}
-                    </div>
+    if (couponDiscountAmount > 0 || walletPaidAmount > 0) {
+        const discountRows = [];
+        if (couponDiscountAmount > 0) {
+            discountRows.push(`
+                <div style="color: #0284c7; font-size: 14px; font-weight: 600; margin-bottom: 6px;">
+                    <i class="ti ti-ticket me-1"></i> ${t('wallet.coupon_subsidy_banner', { code: couponApplied?.code || 'Promo', amount: couponDiscountAmount.toLocaleString('en-IN') })}
                 </div>
-            `;
-        } else {
-            farePaymentCardHtml = `
-                <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <span style="color: #475569; font-size: 13px; font-weight: 600;">${t('services.original_fare', 'Original Trip Fare')}:</span>
-                        <span style="text-decoration: line-through; color: #94a3b8; font-size: 14px;">₹${totalFare.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div style="color: #0284c7; font-size: 14px; font-weight: 600; margin-bottom: 8px;">
-                        <i class="ti ti-ticket me-1"></i> ${t('wallet.coupon_subsidy_banner', { code: couponApplied?.code || 'Promo', amount: couponDiscountAmount.toLocaleString('en-IN') })}
-                    </div>
-                    <div style="font-size: 16px; font-weight: 700; color: #0f172a; padding-top: 6px; border-top: 1px dashed #e2e8f0;">
-                        ${t('wallet.new_fare_to_collect', { amount: remainingFare.toLocaleString('en-IN') })}
-                    </div>
-                </div>
-            `;
+            `);
         }
-    } else if (walletPaidAmount > 0) {
-        if (remainingFare === 0) {
-            farePaymentCardHtml = `
-                <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <span style="color: #475569; font-size: 13px; font-weight: 600;">${t('services.original_fare', 'Original Trip Fare')}:</span>
-                        <span style="text-decoration: line-through; color: #94a3b8; font-size: 14px;">₹${totalFare.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div style="color: #475569; font-size: 14px; margin-bottom: 6px;">
-                        ${t('wallet.passenger_paid_wallet_credit', { amount: walletPaidAmount.toLocaleString('en-IN') })}
-                    </div>
-                    <div style="font-size: 16px; font-weight: 700; color: #16a34a; padding-top: 6px; border-top: 1px dashed #e2e8f0;">
-                        ${t('wallet.new_fare_zero_platform', 'New fare to collect: ₹0 (Fully paid)')}
-                    </div>
+        if (walletPaidAmount > 0) {
+            discountRows.push(`
+                <div style="color: #475569; font-size: 14px; margin-bottom: 6px;">
+                    ${t('wallet.passenger_paid_wallet_credit', { amount: walletPaidAmount.toLocaleString('en-IN') })}
                 </div>
-            `;
-        } else {
-            farePaymentCardHtml = `
-                <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <span style="color: #475569; font-size: 13px; font-weight: 600;">${t('services.original_fare', 'Original Trip Fare')}:</span>
-                        <span style="text-decoration: line-through; color: #94a3b8; font-size: 14px;">₹${totalFare.toLocaleString('en-IN')}</span>
-                    </div>
-                    <div style="color: #475569; font-size: 14px; margin-bottom: 6px;">
-                        ${t('wallet.passenger_paid_wallet_credit', { amount: walletPaidAmount.toLocaleString('en-IN') })}
-                    </div>
-                    <div style="font-size: 16px; font-weight: 700; color: #0f172a; padding-top: 6px; border-top: 1px dashed #e2e8f0;">
-                        ${t('wallet.new_fare_to_collect', { amount: remainingFare.toLocaleString('en-IN') })}
-                    </div>
-                </div>
-            `;
+            `);
         }
+        const collectColor = remainingFare === 0 ? '#16a34a' : '#0f172a';
+        const collectLabel = remainingFare === 0
+            ? (couponDiscountAmount > 0 && walletPaidAmount === 0
+                ? t('wallet.new_fare_zero_platform', 'New fare to collect: ₹0 (Fully covered by platform)')
+                : t('wallet.new_fare_zero_platform', 'New fare to collect: ₹0 (Fully paid)'))
+            : t('wallet.new_fare_to_collect', { amount: remainingFare.toLocaleString('en-IN') });
+
+        farePaymentCardHtml = `
+            <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <span style="color: #475569; font-size: 13px; font-weight: 600;">${t('services.original_fare', 'Original Trip Fare')}:</span>
+                    <span style="text-decoration: line-through; color: #94a3b8; font-size: 14px;">₹${totalFare.toLocaleString('en-IN')}</span>
+                </div>
+                ${discountRows.join('')}
+                <div style="font-size: 16px; font-weight: 700; color: ${collectColor}; padding-top: 6px; border-top: 1px dashed #e2e8f0;">
+                    ${collectLabel}
+                </div>
+            </div>
+        `;
     } else {
         farePaymentCardHtml = `
             <div class="at-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 16px; margin: 16px 0; display: flex; justify-content: space-between; align-items: center;">
@@ -4519,16 +4492,23 @@ async function completeRideJob(targetRideId) {
         const rideData = result.ride || shareChildRides.get(completedRideId) || currentRide || {};
         const totalFarePaise = Number(rideData.farePaise) || Math.round(parseFloat(rideData.fare || 0) * 100);
         const walletPaidPaise = Number(rideData.walletPaidAmountPaise) || Math.round(parseFloat(rideData.wallet_paid_amount || 0) * 100);
+        const cashPaidPaise = Number(rideData.cashPaidAmountPaise || 0);
         const couponApplied = rideData.couponApplied;
-        const couponDiscountPaise = couponApplied ? (Number(couponApplied.discountPaise) || Math.round(parseFloat(couponApplied.discountAmount || 0) * 100)) : 0;
+        const couponDiscountPaise = Number(
+            (couponApplied && couponApplied.discountPaise)
+            || rideData.couponDiscountAmountPaise
+            || (couponApplied ? Math.round(parseFloat(couponApplied.discountAmount || 0) * 100) : 0)
+        );
         const couponDiscountAmount = couponDiscountPaise / 100.0;
 
-        const remainingFarePaise = (rideData.remainingFarePaise !== undefined) ? Number(rideData.remainingFarePaise) : Math.max(0, totalFarePaise - (walletPaidPaise + couponDiscountPaise));
+        const remainingFarePaise = (rideData.remainingFarePaise !== undefined && rideData.remainingFarePaise !== null)
+            ? Number(rideData.remainingFarePaise)
+            : Math.max(0, totalFarePaise - (walletPaidPaise + cashPaidPaise + couponDiscountPaise));
 
         const totalFare = totalFarePaise / 100.0;
         const walletPaidAmount = walletPaidPaise / 100.0;
         const subsidyPaidAmount = (walletPaidPaise + couponDiscountPaise) / 100.0;
-        const remainingFare = remainingFarePaise / 100.0;
+        const remainingFare = Math.max(0, remainingFarePaise) / 100.0;
 
         const summaryTotalEl = document.getElementById('driver-service-summary-total');
         const summaryPaidEl = document.getElementById('driver-service-summary-paid');

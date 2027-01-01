@@ -80,93 +80,30 @@ def _format_transaction_for_client(data: Dict[str, Any], user_role: str) -> Dict
 def _send_driver_wallet_payment_push(driver_id: str, ride_id: str, amount_inr: float, remaining_fare_inr: float):
     """Dispatches background push and in-app notification to driver after wallet payment commits."""
     try:
-        app = get_admin_app()
-        db = fb_firestore.client(app)
-        tokens = set()
+        from ..core.notifications import CHANNEL_WALLET, send_user_notification
 
-        presence_snap = db.collection("driverPresence").document(driver_id).get()
-        if presence_snap.exists:
-            driver_data = presence_snap.to_dict() or {}
-            tokens.update(driver_data.get("pushTokens") or [])
-            for detail in driver_data.get("pushTokenDetails") or []:
-                tok = (detail or {}).get("token") if isinstance(detail, dict) else None
-                if tok and isinstance(tok, str):
-                    tokens.add(tok.strip())
-
-        user_snap = db.collection("users").document(driver_id).get()
-        if user_snap.exists:
-            u_data = user_snap.to_dict() or {}
-            tokens.update(u_data.get("pushTokens") or [])
-            for detail in u_data.get("pushTokenDetails") or []:
-                tok = (detail or {}).get("token") if isinstance(detail, dict) else None
-                if tok and isinstance(tok, str):
-                    tokens.add(tok.strip())
-            if u_data.get("fcmToken"):
-                tokens.add(str(u_data.get("fcmToken")).strip())
-
+        db = get_firestore()
         title = "Wallet Payment Received"
         body_text = f"The passenger paid ₹{amount_inr:g} using wallet credits. Remaining ride fare: ₹{remaining_fare_inr:g}."
         notification_url = f"{APP_BASE_URL}/driver-service?rideId={ride_id}&from=wallet_push"
-        data_payload = {
-            "type": "wallet_payment_received",
-            "rideId": ride_id,
-            "title": title,
-            "body": body_text,
-            "amount": str(amount_inr),
-            "remainingFare": str(remaining_fare_inr),
-            "url": notification_url,
-        }
-
-        # 1. Save in-app notification document for driver
-        try:
-            db.collection("users").document(driver_id).collection("inAppNotifications").document().set({
-                "title": title,
-                "body": body_text,
-                "data": data_payload,
-                "read": False,
-                "createdAt": fb_firestore.SERVER_TIMESTAMP,
-            })
-        except Exception:
-            pass
-
-        unique_tokens = list(dict.fromkeys(t for t in tokens if t))[:100]
-        if not unique_tokens:
-            return
-
-        message = fb_messaging.MulticastMessage(
-            tokens=unique_tokens,
-            notification=fb_messaging.Notification(title=title, body=body_text),
-            data={**{k: str(v) for k, v in data_payload.items()}},
-            android=fb_messaging.AndroidConfig(
-                priority="high",
-                notification=fb_messaging.AndroidNotification(
-                    title=title,
-                    body=body_text,
-                    sound="default",
-                    channel_id="liphtup_wallet_channel",
-                    tag=f"wallet-pay-{ride_id}",
-                ),
-            ),
-            apns=fb_messaging.ApnsConfig(
-                payload=fb_messaging.ApnsPayload(
-                    aps=fb_messaging.Aps(sound="default", badge=1)
-                )
-            ),
-            webpush=fb_messaging.WebpushConfig(
-                headers={"Urgency": "high", "TTL": "300"},
-                fcm_options=fb_messaging.WebpushFCMOptions(link=notification_url),
-                notification=fb_messaging.WebpushNotification(
-                    title=title,
-                    body=body_text,
-                    icon=f"{APP_BASE_URL}/assets/icons/liphtup-icon-192.png",
-                    badge=f"{APP_BASE_URL}/assets/icons/liphtup-icon-192.png",
-                    tag=f"wallet-pay-{ride_id}",
-                    renotify=True,
-                ),
-            ),
+        send_user_notification(
+            db=db,
+            user_id=driver_id,
+            event_type="wallet_payment_received",
+            title=title,
+            body=body_text,
+            url=notification_url,
+            channel_id=CHANNEL_WALLET,
+            tag=f"wallet-pay-{ride_id}",
+            extra_data={
+                "type": "wallet_payment_received",
+                "rideId": ride_id,
+                "amount": str(amount_inr),
+                "remainingFare": str(remaining_fare_inr),
+            },
+            fallback_inapp=True,
+            is_driver=True,
         )
-        resp = fb_messaging.send_each_for_multicast(message, app=app)
-        print(f"[PUSH] Sent driver wallet payment push to {len(unique_tokens)} tokens (success: {resp.success_count}, failed: {resp.failure_count})")
     except Exception as exc:  # noqa: BLE001
         print(f"[PUSH_ERROR] Driver wallet payment push failed: {exc}")
 
@@ -174,84 +111,30 @@ def _send_driver_wallet_payment_push(driver_id: str, ride_id: str, amount_inr: f
 def _send_passenger_wallet_payment_push(passenger_id: str, ride_id: str, amount_inr: float, remaining_fare_inr: float):
     """Dispatches background push and in-app notification to passenger after wallet payment commits."""
     try:
-        app = get_admin_app()
-        db = fb_firestore.client(app)
-        tokens = set()
+        from ..core.notifications import CHANNEL_WALLET, send_user_notification
 
-        user_snap = db.collection("users").document(passenger_id).get()
-        if user_snap.exists:
-            u_data = user_snap.to_dict() or {}
-            tokens.update(u_data.get("pushTokens") or [])
-            for detail in u_data.get("pushTokenDetails") or []:
-                tok = (detail or {}).get("token") if isinstance(detail, dict) else None
-                if tok and isinstance(tok, str):
-                    tokens.add(tok.strip())
-            if u_data.get("fcmToken"):
-                tokens.add(str(u_data.get("fcmToken")).strip())
-
+        db = get_firestore()
         title = "Wallet Payment Successful"
         body_text = f"₹{amount_inr:g} was deducted from your wallet for this ride. Remaining fare: ₹{remaining_fare_inr:g}."
         notification_url = f"{APP_BASE_URL}/services?rideId={ride_id}&from=wallet_pay"
-        data_payload = {
-            "type": "passenger_wallet_payment_deducted",
-            "rideId": ride_id,
-            "title": title,
-            "body": body_text,
-            "amount": str(amount_inr),
-            "remainingFare": str(remaining_fare_inr),
-            "url": notification_url,
-        }
-
-        # 1. Save in-app notification document for passenger
-        try:
-            db.collection("users").document(passenger_id).collection("inAppNotifications").document().set({
-                "title": title,
-                "body": body_text,
-                "data": data_payload,
-                "read": False,
-                "createdAt": fb_firestore.SERVER_TIMESTAMP,
-            })
-        except Exception:
-            pass
-
-        unique_tokens = list(dict.fromkeys(t for t in tokens if t))[:100]
-        if not unique_tokens:
-            return
-
-        message = fb_messaging.MulticastMessage(
-            tokens=unique_tokens,
-            notification=fb_messaging.Notification(title=title, body=body_text),
-            data={**{k: str(v) for k, v in data_payload.items()}},
-            android=fb_messaging.AndroidConfig(
-                priority="high",
-                notification=fb_messaging.AndroidNotification(
-                    title=title,
-                    body=body_text,
-                    sound="default",
-                    channel_id="liphtup_wallet_channel",
-                    tag=f"wallet-pay-pass-{ride_id}",
-                ),
-            ),
-            apns=fb_messaging.ApnsConfig(
-                payload=fb_messaging.ApnsPayload(
-                    aps=fb_messaging.Aps(sound="default", badge=1)
-                )
-            ),
-            webpush=fb_messaging.WebpushConfig(
-                headers={"Urgency": "high", "TTL": "300"},
-                fcm_options=fb_messaging.WebpushFCMOptions(link=notification_url),
-                notification=fb_messaging.WebpushNotification(
-                    title=title,
-                    body=body_text,
-                    icon=f"{APP_BASE_URL}/assets/icons/liphtup-icon-192.png",
-                    badge=f"{APP_BASE_URL}/assets/icons/liphtup-icon-192.png",
-                    tag=f"wallet-pay-pass-{ride_id}",
-                    renotify=True,
-                ),
-            ),
+        send_user_notification(
+            db=db,
+            user_id=passenger_id,
+            event_type="passenger_wallet_payment_deducted",
+            title=title,
+            body=body_text,
+            url=notification_url,
+            channel_id=CHANNEL_WALLET,
+            tag=f"wallet-pay-pass-{ride_id}",
+            extra_data={
+                "type": "passenger_wallet_payment_deducted",
+                "rideId": ride_id,
+                "amount": str(amount_inr),
+                "remainingFare": str(remaining_fare_inr),
+            },
+            fallback_inapp=True,
+            is_driver=False,
         )
-        resp = fb_messaging.send_each_for_multicast(message, app=app)
-        print(f"[PUSH] Sent passenger wallet payment push to {len(unique_tokens)} tokens (success: {resp.success_count}, failed: {resp.failure_count})")
     except Exception as exc:  # noqa: BLE001
         print(f"[PUSH_ERROR] Passenger wallet payment push failed: {exc}")
 
@@ -307,13 +190,21 @@ def get_user_wallet(auth_user: Dict[str, Any] = Depends(current_user)) -> Dict[s
             fare_paise = int(r_data.get("farePaise") or inr_to_paise(r_data.get("fare") or 0))
             wallet_paid_paise = int(r_data.get("walletPaidAmountPaise") or inr_to_paise(r_data.get("wallet_paid_amount") or 0))
             cash_paid_paise = int(r_data.get("cashPaidAmountPaise") or inr_to_paise(r_data.get("cash_paid_amount") or 0))
-            rem_paise = max(0, fare_paise - (wallet_paid_paise + cash_paid_paise))
+            coupon_applied = r_data.get("couponApplied") or {}
+            coupon_discount_paise = int(
+                coupon_applied.get("discountPaise")
+                or r_data.get("couponDiscountAmountPaise")
+                or inr_to_paise(coupon_applied.get("discountAmount") or 0)
+            )
+            rem_paise = max(0, fare_paise - (wallet_paid_paise + cash_paid_paise + coupon_discount_paise))
 
             if rem_paise > 0:
                 active_ride_info = {
                     "rideId": r_doc.id,
                     "farePaise": fare_paise,
                     "fare": paise_to_inr_float(fare_paise),
+                    "walletPaidAmountPaise": wallet_paid_paise,
+                    "couponDiscountAmountPaise": coupon_discount_paise,
                     "remainingFarePaise": rem_paise,
                     "remainingFare": paise_to_inr_float(rem_paise),
                     "driverName": r_data.get("driver_name", "Driver"),
